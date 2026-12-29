@@ -154,14 +154,20 @@ function feet(line, H) {
     const word = words.at(-1)
     word && letter.box.l - Math.max(...word.map(l => l.box.r)) < 0.7 * H ? word.push(letter) : words.push([letter])
   }
+  // A word may still climb on a level line, so it is levelled by its own letters first.
+  const long = word => word.filter(l => l.box.h > 0.45 * H).length > 4 && !word[0].of[0].marks[0].part
   for (const word of words) {
-    const stands = sorted.filter(l => l.box.h > 0.45 * H).map(l => [l.box.b, word.includes(l) ? 1 : 0.6 * Math.exp(-Math.abs(gap(l.box, around(word))) / (4 * H))])
-    let base = around(word).b, most = -1
+    const k = long(word) ? slope(word, H) : 0, x = around(word).x
+    for (const l of word) { l.rise = k * (l.box.x - x); l.foot = l.box.b - l.rise }
+  }
+  for (const word of words) {
+    const stands = sorted.filter(l => l.box.h > 0.45 * H).map(l => [l.foot, word.includes(l) ? 1 : (long(word) ? 0.1 : 0.6) * Math.exp(-Math.abs(gap(l.box, around(word))) / (4 * H))])
+    let base = Math.max(...word.map(l => l.foot)), most = -1
     for (const [y] of stands) {
       const score = sum(stands, ([b, w]) => w * Math.exp(-(((b - y) / (0.18 * H)) ** 2)))
       if (score > most) { most = score; base = y }
     }
-    for (const l of word) for (const letter of l.of) off.set(letter, base + (l.box.h > 0.45 * H && Math.abs(l.box.b - base) < 0.25 * H ? l.box.b - base : 0))
+    for (const l of word) for (const letter of l.of) off.set(letter, base + l.rise + (l.box.h > 0.45 * H && Math.abs(l.foot - base) < 0.25 * H ? l.foot - base : 0))
   }
   return off
 }
@@ -217,6 +223,18 @@ export function straighten(strokes) {
     row.base = median([...off.values()])
     for (const [l, y] of off) turn(l, p => p.map(([px, py]) => [px, py - y + row.base]))
     row.box = around(row.line)
+  }
+
+  // A line goes on after a wide gap: what was written right after it, further along and not much higher or lower.
+  const order = new Map(drawn.map((m, i) => [m, i]))
+  for (const row of rows) { const at = marks(row).map(m => order.get(m)); row.first = Math.min(...at); row.last = Math.max(...at) }
+  rows.sort((a, b) => a.first - b.first)
+  for (let i = 0; i + 1 < rows.length;) {
+    const a = rows[i], b = rows[i + 1], H = Math.max(a.H, b.H), apart = b.box.l - a.box.r
+    if (b.first - a.last > 4 || apart < -H || apart > 6 * H || Math.abs(b.base - a.base) > 2.5 * H || Math.max(a.H, b.H) > 1.6 * Math.min(a.H, b.H)) { i++; continue }
+    for (const l of b.line) turn(l, p => p.map(([x, y]) => [x, y + a.base - b.base]))
+    const line = [...a.line, ...b.line]
+    rows.splice(i, 2, { line, H: median(line.map(size)), base: a.base, box: around(line), first: a.first, last: b.last })
   }
 
   // Back to the page: lines that stand under each other turn together, so they keep their order and their places.
