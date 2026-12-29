@@ -40,6 +40,7 @@ final class CanvasView: NSView {
     private let dot = CAShapeLayer()
 
     var ink: Ink = .black
+    var size = Ink.defaultSize
     var onEdit: (Edit) -> Void = { _ in }
     var onAppearance: () -> Void = {}
     var onKey: (NSEvent) -> Bool = { _ in false }
@@ -86,7 +87,7 @@ final class CanvasView: NSView {
             erase(source, to: p)
             return
         }
-        let stroke = Stroke(id: nextID, ink: ink, width: width ?? ink.width / zoom, hasPressure: pressure != nil,
+        let stroke = Stroke(id: nextID, ink: ink, width: width ?? size, hasPressure: pressure != nil,
                             points: [p.x, p.y, pressure ?? 0.5])
         nextID += 1
         let layer = makeLayer(stroke)

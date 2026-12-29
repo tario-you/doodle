@@ -5,6 +5,8 @@ import SwiftUI
 @Observable
 final class ToolbarState {
     var ink: Ink = .black
+    var size = Ink.defaultSize
+    var showSizes = false
     var trackpad = false
     var phone = false
     var showCode = false
@@ -19,6 +21,7 @@ struct Toolbar: View {
     var pick: (Ink) -> Void
     var trackpad: () -> Void
     var phone: () -> Void
+    var resize: (Double) -> Void
     var undo: () -> Void
 
     var body: some View {
@@ -31,6 +34,18 @@ struct Toolbar: View {
             ForEach(Array(Ink.pens.enumerated()), id: \.element) { i, ink in swatch(ink, key: i + 1) }
             tool("eraser", "Eraser (E)", on: state.ink == .eraser) { pick(.eraser) }
             divider
+            sizeDot(state.size, on: false, help: "Line width ([ and ])") { state.showSizes.toggle() }
+                .popover(isPresented: $state.showSizes, arrowEdge: .top) {
+                    HStack(spacing: 2) {
+                        ForEach(Ink.sizes, id: \.self) { size in
+                            sizeDot(size, on: size == state.size, help: "Width \(Int(size))") {
+                                resize(size)
+                                state.showSizes = false
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
             tool("arrow.uturn.backward", "Undo (⌘Z)", on: false, action: undo)
                 .disabled(!state.canUndo)
         }
@@ -54,6 +69,20 @@ struct Toolbar: View {
             .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: .capsule)
             .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func sizeDot(_ size: Double, on: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Capsule().fill(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(width: 18, height: size)
+                .frame(width: 34, height: 34)
+                .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear), in: .circle)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .help(help)

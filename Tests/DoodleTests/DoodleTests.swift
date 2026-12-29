@@ -95,6 +95,15 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(height(40), 7, accuracy: 0.3)
     }
 
+    func testLineWidthIsTheChosenOneAtAnyZoom() {
+        app.scroll.magnification = 3
+        app.setSize(12)
+        app.canvas.begin(.pointer, at: .zero)
+        app.canvas.end(.pointer)
+        XCTAssertEqual(app.canvas.strokes[0].width, 12)
+        XCTAssertEqual(Doodle().state.size, 4)
+    }
+
     func testTabletPressureWidensInk() {
         func width(_ pressure: Double) -> CGFloat {
             var s = Stroke(ink: .black, width: 10, hasPressure: true, points: [])

@@ -84,6 +84,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSEvent.isMouseCoalescingEnabled = false
+        let size = UserDefaults.standard.double(forKey: "size")
+        if Ink.sizes.contains(size) { setSize(size) }
         if window == nil { build() }
         NSApp.mainMenu = menu()
         window.center()
@@ -160,6 +162,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             pick: { [weak self] in self?.pick($0) },
             trackpad: { [weak self] in self?.toggleTrackpad() },
             phone: { [weak self] in self?.showPhone() },
+            resize: { [weak self] in self?.setSize($0) },
             undo: { [weak self] in self?.canvas.undo() }))
         for view in [scroll, marks, bar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -224,6 +227,18 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         server.send(style().merging(["t": "style"]) { a, _ in a })
     }
 
+    func setSize(_ size: Double) {
+        canvas.size = size
+        state.size = size
+        if saves { UserDefaults.standard.set(size, forKey: "size") }
+        server.send(style().merging(["t": "style"]) { a, _ in a })
+    }
+
+    private func stepSize(_ by: Int) {
+        let i = (Ink.sizes.firstIndex(of: state.size) ?? 1) + by
+        if Ink.sizes.indices.contains(i) { setSize(Ink.sizes[i]) }
+    }
+
     func toggleTrackpad() {
         if trackpad.active { return trackpad.stop() }
         NSApp.activate()  // esc must reach this window, since the pointer is held
@@ -247,6 +262,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "t": toggleTrackpad()
         case "e": pick(.eraser)
+        case "[": stepSize(-1)
+        case "]": stepSize(1)
         case "1", "2", "3", "4": pick(Ink.pens[Int(event.charactersIgnoringModifiers!)! - 1])
         default: return false
         }
@@ -339,6 +356,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         case "end": canvas.end(.phone)
         case "cancel": canvas.cancel(.phone)
         case "ink": if let ink = (m["ink"] as? String).flatMap(Ink.init) { pick(ink) }
+        case "width": if let w = number("width"), Ink.sizes.contains(w) { setSize(w) }
         case "undo": canvas.undo()
         case "ping":
             if let rtt = number("rtt"), rtt >= 0, let p90 = number("p90") {
@@ -366,7 +384,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     private func style() -> [String: Any] {
         let dark = canvas.isDark
         let colors = Dictionary(uniqueKeysWithValues: Ink.allCases.map { ($0.rawValue, String(format: "#%06x", $0.hex(dark: dark))) })
-        return ["colors": colors, "dark": dark, "ink": state.ink.rawValue]
+        return ["colors": colors, "dark": dark, "ink": state.ink.rawValue, "width": state.size, "sizes": Ink.sizes]
     }
 
     private func sendScene() {

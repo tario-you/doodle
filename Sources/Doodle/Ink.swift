@@ -7,7 +7,9 @@ enum Ink: String, Codable, CaseIterable {
     static let pens: [Ink] = [.black, .red, .blue, .green]
 
     var name: String { self == .eraser ? "Eraser" : rawValue.capitalized }
-    var width: Double { 7 }
+    /// Line widths to choose from, in page units: a line keeps its width at any zoom, on the Mac and the phone.
+    static let sizes: [Double] = [2, 4, 7, 12]
+    static let defaultSize = 4.0
 
     func hex(dark: Bool) -> UInt32 {
         switch self {

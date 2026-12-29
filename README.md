@@ -6,16 +6,17 @@ A small native Mac drawing app. Draw with your trackpad, your phone, a mouse or 
 
 - **Trackpad** (T): the whole trackpad becomes the page and one finger is the pen. Two fingers scroll and zoom. Esc gives the pointer back.
 - **Phone**: press the phone button and scan the code. It opens in the phone's browser, so there is nothing to install. Both need to be on the same Wi-Fi.
-  - Slide a finger and a dot moves on the Mac. Hold **Hold to draw** with your thumb to draw. You never have to look at the phone. The crosshair turns this off, so that touching draws straight away.
+  - A finger draws, like a pen. To find your place without looking down, hold **Hold to aim** with your thumb: the finger then only moves a dot on the Mac. Let go, and the next stroke starts at the dot.
   - Two fingers move and zoom the part of the page the phone shows.
 - **Mouse or pen tablet**: draw on the page. A tablet's pressure sets the line's width.
 
-The eraser removes whole strokes. The page saves itself.
+Four line widths, and a line keeps its width at any zoom. The eraser removes whole strokes. The page saves itself.
 
 | Key | |
 | --- | --- |
 | 1 to 4 | Colour |
 | E | Eraser |
+| [ and ] | Thinner, thicker |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘⌫ | Clear the page |
 | ⌘S | Export as PNG |
