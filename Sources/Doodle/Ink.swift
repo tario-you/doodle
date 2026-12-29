@@ -31,7 +31,7 @@ struct Stroke: Codable {
     var id = 0  // for this session only
     var ink: Ink
     var width: Double
-    var hasPressure: Bool  // real pressure (tablet, Pencil); otherwise it is simulated from speed
+    var hasPressure: Bool  // real pressure (tablet, Pencil); otherwise the line is one width
     var points: [Double]
 
     enum CodingKeys: String, CodingKey { case ink, width, hasPressure, points }

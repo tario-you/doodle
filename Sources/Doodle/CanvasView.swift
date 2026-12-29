@@ -37,6 +37,7 @@ final class CanvasView: NSView {
     private var redoStack: [Action] = []
     private var nextID = 1
     private let ring = CAShapeLayer()
+    private let dot = CAShapeLayer()
 
     var ink: Ink = .black
     var onEdit: (Edit) -> Void = { _ in }
@@ -67,6 +68,10 @@ final class CanvasView: NSView {
         ring.isHidden = true
         ring.actions = ["path": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(ring)
+        dot.zPosition = 2
+        dot.isHidden = true
+        dot.actions = ["position": NSNull(), "path": NSNull(), "hidden": NSNull(), "fillColor": NSNull()]
+        layer?.addSublayer(dot)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -127,6 +132,26 @@ final class CanvasView: NSView {
                 onEdit(.reset)
             }
         }
+    }
+
+    // MARK: Where the phone's finger is
+
+    enum Finger { case aiming, drawing, lifted }
+
+    /// The dot that shows where the finger is, so nobody has to look at the phone. nil hides it.
+    func showFinger(at p: CGPoint?, _ finger: Finger = .aiming) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        dot.isHidden = p == nil
+        guard let p else { return }
+        let r = (finger == .drawing ? 4 : 7) / zoom
+        dot.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
+        dot.position = p
+        dot.fillColor = (ink == .eraser ? Ink.black : ink).color(dark: isDark).cgColor
+        dot.strokeColor = Ink.blue.color(dark: isDark).withAlphaComponent(0.45).cgColor
+        dot.lineWidth = 6 / zoom
+        dot.opacity = finger == .lifted ? 0.4 : 1
     }
 
     // MARK: Eraser: a touch takes the whole stroke

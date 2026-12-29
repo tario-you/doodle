@@ -90,7 +90,11 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         window.setFrameAutosaveName("Doodle")
         window.makeKeyAndOrderFront(nil)
         root.layoutSubtreeIfNeeded()
-        if note == nil { openScratch(nil) }
+        if note == nil {
+            if let path = UserDefaults.standard.string(forKey: "note"), let strokes = NoteFile.read(URL(fileURLWithPath: path)) {
+                show(strokes, note: URL(fileURLWithPath: path))  // where you left off
+            } else { openScratch(nil) }
+        }
         window.makeFirstResponder(canvas)
         NSApp.activate()
         if UserDefaults.standard.bool(forKey: "phoneUsed") { server.start() }  // a page left open on the phone reconnects
@@ -119,6 +123,11 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         if saveTimer != nil { save() }
         let same = note == new && new != nil
         note = new
+        if saves { UserDefaults.standard.set(new?.path, forKey: "note") }
+        // Ink drawn by an older version is redrawn in the note the way it looks here.
+        if let new, !strokes.isEmpty, let svg = try? NoteFile.svg(strokes), svg != (try? String(contentsOf: new, encoding: .utf8)) {
+            try? NoteFile.write(strokes, to: new)
+        }
         if !same {
             phoneView = nil
             canvas.load(strokes)
@@ -287,7 +296,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         state.phone = server.connected
         state.url = server.url
         state.failure = server.failure
-        if !server.connected { state.lag = nil }
+        if !server.connected {
+            state.lag = nil
+            canvas.showFinger(at: nil)
+        }
         updateMarks()
     }
 
@@ -309,13 +321,20 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             let seen = canvas.visibleRect
             if !seen.contains(v), v.width < seen.width, v.height < seen.height { canvas.scrollToVisible(v) }  // follow the phone
             updateMarks()
+        case "aim" where p.count >= 2:
+            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]))
+        case "lift" where p.count >= 2:
+            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]), .lifted)
         case "begin" where p.count == 3:
+            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]), .drawing)
             phonePressure = m["real"] as? Bool ?? false
             canvas.begin(.phone, at: CGPoint(x: p[0], y: p[1]), pressure: phonePressure ? p[2] : nil,
                          ink: (m["ink"] as? String).flatMap(Ink.init), width: number("w").map { min(max($0, 0.05), 500) })
         case "move" where p.count % 3 == 0:
             let ahead = (m["q"] as? [NSNumber])?.map(\.doubleValue) ?? []
             canvas.extend(.phone, by: p, ahead: ahead.count == 3 ? ahead : [])
+            let tip = ahead.count == 3 ? ahead : Array(p.suffix(3))
+            if tip.count == 3 { canvas.showFinger(at: CGPoint(x: tip[0], y: tip[1]), .drawing) }
         case "erase": canvas.erase(.phone, ids: Set(m["ids"] as? [Int] ?? []))
         case "end": canvas.end(.phone)
         case "cancel": canvas.cancel(.phone)

@@ -87,6 +87,14 @@ final class DoodleTests: XCTestCase {
         XCTAssertNil(NoteFile.read(other))  // someone else's picture is never opened, so never overwritten
     }
 
+    func testFingerInkIsOneWidthAtAnySpeed() {
+        func height(_ step: Double) -> CGFloat {
+            Stroke(ink: .black, width: 7, hasPressure: false, points: (0..<30).flatMap { [Double($0) * step, 0, 0.5] }).path.boundingBox.height
+        }
+        XCTAssertEqual(height(1), 7, accuracy: 0.3)
+        XCTAssertEqual(height(40), 7, accuracy: 0.3)
+    }
+
     func testTabletPressureWidensInk() {
         func width(_ pressure: Double) -> CGFloat {
             var s = Stroke(ink: .black, width: 10, hasPressure: true, points: [])
@@ -158,6 +166,16 @@ final class DoodleTests: XCTestCase {
         let end = Date().addingTimeInterval(60)
         while Date() < end, !FileManager.default.fileExists(atPath: out + ".stop") {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            if let layer = bench.canvas.layer, let c = CGContext(data: nil, width: 1120, height: 760, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                let seen = bench.canvas.visibleRect  // what is on screen, finger dot included
+                c.translateBy(x: 0, y: 760)
+                c.scaleBy(x: 1, y: -1)
+                c.translateBy(x: -seen.minX, y: -seen.minY)
+                layer.render(in: c)
+                try c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }?
+                    .write(to: URL(fileURLWithPath: out + ".live.png"))
+            }
             if let r = bench.canvas.contentRect { try bench.canvas.png(of: r)?.write(to: URL(fileURLWithPath: out)) }
         }
         print("phone strokes: \(bench.canvas.strokes.map { "\($0.ink.rawValue) \($0.points.count / 3) pts pressure=\($0.hasPressure)" })")
