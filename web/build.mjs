@@ -13,7 +13,11 @@ const tidy = 'Fe("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",st
 /// What Doodle changes in the editor. A build stops if Excalidraw's text is no longer what is expected here.
 const changes = [
   // The pen's three widths. Excalidraw draws an even pen line 2.8 times as wide as this number: 0.8, 1.2 and 2.5 on the page.
-  [/@excalidraw\/common\/dist\/prod\/index\.js$/, [['{thin:.5,medium:1,bold:2,extraBold:4}', '{thin:.286,medium:.429,bold:.893,extraBold:1.786}']]],
+  [/@excalidraw\/common\/dist\/prod\/index\.js$/, [
+    ['{thin:.5,medium:1,bold:2,extraBold:4}', '{thin:.286,medium:.429,bold:.893,extraBold:1.786}'],
+    // Shapes and arrows get the same three, so they match the pen.
+    ['{thin:1,medium:2,bold:4,extraBold:8}', '{thin:.8,medium:1.2,bold:2.5,extraBold:5}'],
+  ]],
   [/@excalidraw\/excalidraw\/dist\/prod\/index\.js$/, [
     // 1 to 4 pick Doodle's colours, so they are no tool's key, on its tip or in Help.
     ...['V', 'R', 'D', 'O'].flatMap((key, i) => [[`letterKey:dt.${key},numericKey:dt[${i + 1}]`, `letterKey:dt.${key}`], [`shortcuts:[mt.${key},mt[${i + 1}]]`, `shortcuts:[mt.${key}]`]]),

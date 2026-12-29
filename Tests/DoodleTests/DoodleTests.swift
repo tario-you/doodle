@@ -222,39 +222,26 @@ final class DoodleTests: XCTestCase {
         XCTAssertNil(help.rangeOfCharacter(from: CharacterSet(charactersIn: "1234")), "1 to 4 are colours")
     }
 
-    func testPenButtonSwitchesToTheEraserAndBack() {
+    func testThePensButtonsDoNothing() {
         open()
-        func press(_ button: UInt8) {  // held for a while, as a finger does
+        type("r")
+        for button in [UInt8(2), 4, 6] {
             for _ in 0..<10 { pen(0.2, 0.5, 0xC0 | button, 0) }
             pen(0.2, 0.5, 0xC0, 0)
             settle()
+            XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")
         }
-        for (button, key, color) in [(UInt8(2), "1", "#1e1e1e"), (4, "3", "#1971c2"), (2, "2", "#e03131")] {  // the H640P's two buttons
-            type(key)
-            line(0.4, 0.5, 0.6, 0.5)
-            XCTAssertEqual(one("e?.strokeColor") as? String, color)
-            press(button)
-            XCTAssertEqual(one("s.activeTool.type") as? String, "eraser")
-            line(0.5, 0.4, 0.5, 0.6)
-            XCTAssertEqual(kinds, [])
-            press(button)
-            XCTAssertEqual(one("s.activeTool.type") as? String, "freedraw")
-            XCTAssertEqual(one("s.currentItemStrokeColor") as? String, color)
-        }
-        type("r")
-        press(2); press(2)
-        XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")  // back to a shape too
-        type("e")
-        press(2)
-        XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")  // the eraser picked by key: the button still goes back
+        XCTAssertEqual(kinds, [])
     }
 
-    func testBracketsStepThePensWidth() {
+    /// The pen, arrows and shapes come out equally wide, and no key changes that unseen.
+    func testEverythingIsOneWidth() {
         open()
-        for (key, width) in [("[", 0.8), ("]", 1.2), ("]", 2.5), ("]", 2.5)] {
-            type(key)
-            line(0.4, 0.5, 0.6, 0.5)
-            XCTAssertEqual((one("e.strokeWidth * 2.8") as? Double) ?? 0, width, accuracy: 0.01)
+        for key in ["b", "a", "l", "r"] {
+            type("["); type(key)
+            line(0.4, 0.5, 0.6, 0.6)
+            XCTAssertEqual((one("e.strokeWidth * (e.type === 'freedraw' ? 2.8 : 1)") as? Double) ?? 0, 1.2, accuracy: 0.01, key)
+            type("Escape")
         }
     }
 
@@ -552,6 +539,42 @@ final class DoodleTests: XCTestCase {
         let part = try XCTUnwrap(js(measure) as? [Double])
         XCTAssertLessThan(part[0], 2)
         XCTAssertEqual(part[1], before[1], accuracy: 0.001)
+    }
+
+    /// Turns of a mouse wheel with Control held, as macOS sends them.
+    private func turnWheel(_ lines: Int32, control: Bool = true, pixels: Bool = false) {
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: pixels ? .pixel : .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!
+        e.flags = control ? .maskControl : []
+        let at = app.window.convertPoint(toScreen: NSPoint(x: 560, y: 380))
+        e.location = CGPoint(x: at.x, y: NSScreen.screens[0].frame.maxY - at.y)
+        app.page.scrollWheel(with: NSEvent(cgEvent: e)!)
+    }
+
+    func testControlWheelZoomsSmoothly() throws {
+        var drawing = "[]"
+        if let path = ProcessInfo.processInfo.environment["DOODLE_NOTE"] { drawing = NoteFile.read(URL(fileURLWithPath: path)) ?? drawing }
+        open(drawing)
+        pen(0.5, 0.5, 0xC0, 0)
+        js("""
+            window.seen = []
+            const tick = t => { seen.push([t, excalidraw.getAppState().zoom.value]); requestAnimationFrame(tick) }; requestAnimationFrame(tick)
+            """)
+        settle(0.3)
+        for i in 0..<12 { turnWheel(i < 6 ? 2 : -2); RunLoop.main.run(until: Date().addingTimeInterval(0.06)) }
+        settle(0.8)
+        let seen = js("return seen") as? [[Double]] ?? []
+        let gaps = zip(seen, seen.dropFirst()).map { $1[0] - $0[0] }.sorted(), jumps = zip(seen, seen.dropFirst()).map { abs(log($1[1] / $0[1])) }
+        print("ZOOM frames", seen.count, "gap median", gaps[gaps.count / 2], "95th", gaps[gaps.count * 95 / 100], "worst", gaps.last!, "largest step %", (exp(jumps.max()!) - 1) * 100, "changes", jumps.filter { $0 > 0 }.count, "top", seen.map { $0[1] }.max()!, "end", seen.last![1])
+        XCTAssertLessThan(exp(jumps.max()!) - 1, 0.08)  // no frame leaps
+        XCTAssertGreaterThan(jumps.filter { $0 > 0 }.count, 40)
+        XCTAssertGreaterThan(seen.map { $0[1] }.max()!, 1.5)
+        // The spot under the pointer stays under it.
+        let y = app.page.convert(NSPoint(x: 560, y: 380), from: nil).y
+        let spot = "const s = excalidraw.getAppState(); return [560 / s.zoom.value - s.scrollX, \(y) / s.zoom.value - s.scrollY]"
+        let held = js(spot) as? [Double] ?? []
+        turnWheel(3); settle(0.6)
+        let after = js(spot) as? [Double] ?? []
+        for (a, b) in zip(held, after) { XCTAssertEqual(a, b, accuracy: 1) }
     }
 
     func testLooks() throws {
