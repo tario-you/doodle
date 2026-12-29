@@ -257,6 +257,10 @@ async function tidy() {
   const lines = moved.lines.filter(l => !l.characters).map(l => ({ ...l, strokes: l.ids.map(id => placed.get(id)) }))
   const inLine = new Set(moved.lines.flatMap(l => l.ids)), alone = [...placed.values()].filter(s => !inLine.has(s.id))
   const readings = lines.length ? await ask('read', { lines: lines.map(l => l.strokes.map(s => s.points)) }) : []
+  // A small sketch of short strokes looks like a line of characters, but a page of characters has many, and a formula reads as one: a sketch keeps its shape.
+  const signs = moved.lines.filter(l => l.characters), few = signs.length > 0 && signs.reduce((n, l) => n + l.ids.length, 0) < 24
+  const read = few ? await ask('read', { lines: signs.map(l => l.ids.map(id => placed.get(id).points)) }) : []
+  const sketch = new Set(few ? signs.filter((_, i) => !read[i]?.some(line => /\p{L}{3}|\p{L} ?\(/u.test(line.map(w => w.text).join(' ')))).flatMap(l => l.ids) : [])
   const texts = await type(lines, readings, alone, font ??= letters(pen), asks => ask('choose', { asks }))
   await fontsFor([...texts, ...all()].filter(t => t.text).map(t => ({ type: 'text', text: t.text, fontFamily: FONT_FAMILY.Nunito })))  // its widths are measured next
   if (tidying !== mine || path !== at) return
@@ -266,7 +270,8 @@ async function tidy() {
     t.ids.forEach(id => gone.add(id))
     made.push(typed(t, now.get(t.ids[0])))
   }
-  const done = oneLook([...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), ...made], new Set([...typedOnes, ...made.map(e => e.id)]), new Set(some.map(e => e.id)))
+  const shaped = e => sketch.has(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e
+  const done = oneLook([...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : shaped(e)), ...made], new Set([...typedOnes, ...made.map(e => e.id)]), new Set(some.map(e => e.id)))
   // Back and done again in one go, so one undo brings all of it back.
   back()
   const last = new Map(all().map(e => [e.id, e.version]))

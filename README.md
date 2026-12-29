@@ -1,38 +1,111 @@
+<div align="center">
+
+<img src="icon.png" width="96" alt="">
+
 # Doodle
 
-A Mac drawing app with all of [Excalidraw](https://github.com/excalidraw/excalidraw)'s tools. Draw with a pen tablet, your trackpad, your phone or a mouse, and keep the drawings inside your Obsidian notes.
+**Draw on your Mac with a pen tablet, your trackpad or your phone.**<br>
+All of [Excalidraw](https://github.com/excalidraw/excalidraw)'s tools, offline, with every drawing living inside your Obsidian notes.
 
-## Tools
+[Install](#install) · [Draw with](#draw-with) · [Handwriting to text](#handwriting-to-text) · [Obsidian](#obsidian) · [Keys](#keys)
 
-Everything in the Excalidraw editor: pen, shapes, arrows, lines, text, sticky notes, pictures, frames, eraser, lasso, laser, bucket fill, web embeds, Mermaid diagrams, shape libraries, layers, groups, snapping, grid, find, and export to PNG, SVG or an `.excalidraw` file. It works offline. Live collaboration, share links and the AI tools need Excalidraw's own servers and are not here.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.png">
+  <img src="docs/hero-light.png" width="900" alt="The Doodle window: a pen tablet, a trackpad and a phone draw a cat in Doodle, and the cat shows in an Obsidian note">
+</picture>
 
-Pen lines are one width however hard you press. The properties panel can turn pressure on.
+</div>
+
+## Handwriting to text
+
+Press <kbd>U</kbd>. Each written line becomes text where it was, in its own colour, all in one font and size. Drawings keep their shape.
+
+<table>
+<tr><td align="center"><b>Before</b></td><td align="center"><b>After <kbd>U</kbd></b></td></tr>
+<tr><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hand-dark.png">
+  <img src="docs/hand-light.png" width="420" alt="A handwritten, slanted list of weekend plans beside a drawn sun">
+</picture>
+
+</td><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/typed-dark.png">
+  <img src="docs/typed-light.png" width="420" alt="The same list as typed text, beside the same sun">
+</picture>
+
+</td></tr>
+</table>
+
+- The Mac does the reading, so nothing is sent anywhere.
+- It types its best guess for every word, so messy ones can come out wrong. Double-click a line to correct it, or press <kbd>⌘Z</kbd> to have your writing back.
+- Press it again on a page that is already typed to even out its text.
+- Formulas, Chinese and anything not in English stay handwritten.
 
 ## Draw with
 
-- **Pen tablet**: a Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P. In a tall window it covers the middle, as wide as the window; the tools above it take a key, the mouse or the trackpad.
-  - The buttons on the pen do nothing in Doodle. The ones on the tablet type nothing in any app, from the time Doodle sees the tablet until it is unplugged. Karabiner-Elements takes keyboards before macOS does, so with it running, turn the tablet's keys off there.
-- **Trackpad** (⇧T): the whole trackpad becomes the page and one finger is the pointer, for any tool. Two fingers scroll and zoom. Esc gives the pointer back.
-- **Phone**: press the phone button and scan the code. It opens in the phone's browser, so there is nothing to install. Both need to be on the same Wi-Fi. The phone has the pen and the eraser, and shows the rest.
-  - A finger draws, like a pen. To find your place without looking down, hold **Hold to aim** with your thumb: the finger then only moves a dot on the Mac. Let go, and the next stroke starts at the dot.
-  - Two fingers move and zoom the part of the page the phone shows.
+| With | How it works |
+| --- | --- |
+| **Pen tablet** | A Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P. |
+| **Trackpad** <kbd>⇧T</kbd> | The whole trackpad becomes the page and one finger is the pointer, for any tool. Two fingers scroll and zoom. <kbd>Esc</kbd> gives the pointer back. |
+| **Phone** | Press the phone button and scan the code. It opens in the phone's browser, so there is nothing to install. |
+| **Mouse** | Every tool works with it, and <kbd>⌃</kbd> with the wheel zooms. |
+
+Pen lines are one width however hard you press. The properties panel can turn pressure on.
+
+<details>
+<summary>More on the tablet and its buttons</summary>
+<br>
+
+In a tall window the tablet covers the middle, as wide as the window; the tools above it take a key, the mouse or the trackpad.
+
+The buttons on the pen do nothing in Doodle. The ones on the tablet type nothing in any app, from the time Doodle sees the tablet until it is unplugged. Karabiner-Elements takes keyboards before macOS does, so with it running, turn the tablet's keys off there.
+
+</details>
+
+### On the phone
+
+<table>
+<tr><td width="260">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
+  <img src="docs/phone-light.png" width="230" alt="Doodle in the phone browser: the drawing, four pens, an eraser, line width, undo and a Hold to aim button">
+</picture>
+
+</td><td>
+
+**A finger draws, like a pen.** The phone has the pen and the eraser, and shows the rest of the page.
+
+**Hold to aim** finds your place without looking down. Hold it with your thumb and the finger only moves a dot on the Mac. Let go, and the next stroke starts at the dot.
+
+**Two fingers** move and zoom the part of the page the phone shows.
+
+Both need to be on the same Wi-Fi. The phone button's panel shows the time from phone to Mac. A cable should be faster: connect an iPhone by USB, turn on Personal Hotspot, and Doodle moves to the cable by itself. That path has not been tried on a real cable yet.
+
+</td></tr>
+</table>
+
+## Tools
+
+Everything in the Excalidraw editor: pen, shapes, arrows, lines, text, sticky notes, pictures, frames, eraser, lasso, laser, bucket fill, web embeds, Mermaid diagrams, shape libraries, layers, groups, snapping, grid, find, and export to PNG, SVG or an `.excalidraw` file.
+
+Live collaboration, share links and the AI tools need Excalidraw's own servers and are not here.
+
+## Keys
 
 Each tool shows its key on its button.
 
-| Key | |
-| --- | --- |
-| 1 to 4 | Black, red, blue, green |
-| B, E | Pen, eraser |
-| V, R, D, O, A, L, T, F, H, K | Select, rectangle, diamond, ellipse, arrow, line, text, frame, hand, laser |
-| U | Turn handwriting into text: the selection, or the whole page |
-| ⌘Z, ⇧⌘Z | Undo, redo |
-| ⌘⌫ | Clear the page |
-| ⌘S | Export an image |
-| ⌘/ | Every command |
-| ⌘N | Scratch page |
-| ? | All other keys |
-
-U finds the handwriting and types it: each line becomes text where it was, in the same colour. All text comes out in one font and one size, also text that was already typed, so pressing U again evens out a page. The Mac does the reading, so nothing is sent anywhere. It types its best guess for every word, so messy ones can come out wrong: double-click a line to correct it, or press ⌘Z to have your writing back. Drawings stay, and so do formulas, Chinese and anything not in English, straightened.
+| Key | | Key | |
+| --- | --- | --- | --- |
+| <kbd>1</kbd> to <kbd>4</kbd> | Black, red, blue, green | <kbd>U</kbd> | Handwriting to text |
+| <kbd>B</kbd> <kbd>E</kbd> | Pen, eraser | <kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> | Undo, redo |
+| <kbd>V</kbd> <kbd>H</kbd> | Select, hand | <kbd>⌘⌫</kbd> | Clear the page |
+| <kbd>R</kbd> <kbd>D</kbd> <kbd>O</kbd> | Rectangle, diamond, ellipse | <kbd>⌘S</kbd> | Export an image |
+| <kbd>A</kbd> <kbd>L</kbd> | Arrow, line | <kbd>⌘N</kbd> | Scratch page |
+| <kbd>T</kbd> <kbd>F</kbd> <kbd>K</kbd> | Text, frame, laser | <kbd>⌘/</kbd> <kbd>?</kbd> | Every command, all other keys |
 
 ## Install
 
@@ -54,13 +127,19 @@ mkdir -p "/path/to/vault/.obsidian/plugins/doodle"
 cp obsidian/* "/path/to/vault/.obsidian/plugins/doodle/"
 ```
 
-Restart Obsidian and turn on **Doodle** in Settings, Community plugins. Then run **Insert doodle** from the command palette. Click a doodle in a note to draw on it. The note updates as you draw.
+1. Restart Obsidian and turn on **Doodle** in Settings, Community plugins.
+2. Run **Insert doodle** from the command palette.
+3. Click a doodle in a note to draw on it. The note updates as you draw.
 
-A doodle is an ordinary SVG that also holds its scene, so it shows anywhere, with or without the plugin. Doodles from before Excalidraw open as they were; the first edit saves them in the new form, and the old file is kept in `~/Library/Application Support/Doodle/Before Excalidraw`.
+A doodle is an ordinary SVG that also holds its scene, so it shows anywhere, with or without the plugin.
 
-## Lag
+<details>
+<summary>Doodles from before Excalidraw</summary>
+<br>
 
-The phone button's panel shows the time from phone to Mac. A cable should beat Wi-Fi: connect an iPhone by USB, turn on Personal Hotspot, and Doodle moves to the cable by itself. The cable path has not been tried on a real cable yet.
+They open as they were. The first edit saves them in the new form, and the old file is kept in `~/Library/Application Support/Doodle/Before Excalidraw`.
+
+</details>
 
 ## Privacy
 

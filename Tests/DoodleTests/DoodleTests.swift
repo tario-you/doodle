@@ -513,10 +513,14 @@ final class DoodleTests: XCTestCase {
                     const a = (x + q.x + q.y * .25) * .06, b = -q.y * .06 + 1.2 * Math.sin(a / 9); return [x0 + a, y0 + b - a * .15, .5] }) }) }
                 x += +g.getAttribute('horiz-adv-x') * 1.1 } }
             say('everything original', 200, 300, 'black'); say('makes people happy', 200, 420, 'red'); say('xqzvk', 200, 560, 'black')
+            for (let i = 0; i < 10; i++) { const a = i * .698, r = i ? 46 : 34  // a sun: a circle and nine rays
+              shapes.push({ ink: 'green', width: 1.2, hasPressure: false, points: Array.from({ length: i ? 6 : 50 }, (_, k) => i ? [960 + (r + 4 * k) * Math.cos(a), 330 + (r + 4 * k) * Math.sin(a), .5] : [960 + r * Math.cos(k * .13), 330 + r * Math.sin(k * .13), .5]).flat() }) }
             await doodle.open('x.svg', JSON.stringify(shapes))
             """)
         settle()
         let look = "return excalidraw.getSceneElements().map(e => [e.x, e.y, e.width, e.height].map(v => Math.round(v * 100) / 100).join()).join(' ')"
+        let sun = "return excalidraw.getSceneElements().filter(e => e.strokeColor === '#22ad57').flatMap(e => [e.x, e.y, e.width, e.height].map(Math.round))", sunBefore = js(sun) as? [Double]
+        XCTAssertEqual(sunBefore?.count, 40)
         let before = js(look) as? String
         try picture("type-before")
         let start = Date()
@@ -530,6 +534,7 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(red?[1] as? String, "#f0443a", "in its own colour")
         XCTAssertEqual(red?[2] as? Double ?? 0, 205, accuracy: 25, "where it was")
         XCTAssertEqual(red?[3] as? Double ?? 0, 385, accuracy: 45)
+        XCTAssertEqual(js(sun) as? [Double], sunBefore, "a drawing keeps its shape and place")
         js("doodle.undo()"); settle()
         XCTAssertEqual(js(look) as? String, before, "one undo brings the ink back")
         // Undo while it is still reading does too, and nothing comes after it.
