@@ -67,6 +67,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     let state = ToolbarState()
     var server = PhoneServer()
     lazy var trackpad = Trackpad(canvas: canvas)
+    let pen = PenTablet()
+    private var penDown: PenTarget?
     let scroll = NSScrollView()
     let marks = FrameMarks(frame: .zero)
     let root = RootView(frame: NSRect(x: 0, y: 0, width: 1120, height: 760))
@@ -204,6 +206,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             state.trackpad = trackpad.active
             updateMarks()
         }
+        pen.onReport = { [weak self] in self?.penSaid($0) }
         server.onChange = { [weak self] in self?.phoneChanged() }
         server.onMessage = { [weak self] in self?.phoneSaid($0) }
     }
@@ -216,8 +219,70 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { trackpad.stop(); save() }
+    func applicationWillTerminate(_ notification: Notification) { trackpad.stop(); pen.stop(); save() }
     func windowDidResignKey(_ notification: Notification) { trackpad.stop() }
+
+    // MARK: Pen tablet: the tablet is this window while Doodle is in front, and the whole screen otherwise
+
+    func applicationDidBecomeActive(_ notification: Notification) { holdPen() }
+    func applicationDidResignActive(_ notification: Notification) { holdPen() }
+    func windowDidMiniaturize(_ notification: Notification) { holdPen() }
+    func windowDidDeminiaturize(_ notification: Notification) { holdPen() }
+    func windowWillBeginSheet(_ notification: Notification) { pen.stop() }
+    func windowDidEndSheet(_ notification: Notification) { holdPen() }
+
+    private func holdPen() {
+        NSApp.isActive && saves && window != nil && !window.isMiniaturized && window.attachedSheet == nil ? pen.start() : pen.stop()
+    }
+
+    private enum PenTarget { case page, control(NSWindow) }
+
+    /// Where a spot on the tablet lands in the window. The tablet keeps its shape, so circles stay round: it is made
+    /// just big enough to cover the window, and the thin strip left over on two sides stops at the window's edge.
+    func penPoint(_ at: CGPoint) -> CGPoint {
+        let b = root.bounds, w = max(b.width, b.height * pen.aspect), h = w / pen.aspect
+        return CGPoint(x: min(max(b.midX + (at.x - 0.5) * w, b.minX), b.maxX - 1),
+                       y: min(max(b.midY + (0.5 - at.y) * h, b.minY + 1), b.maxY))
+    }
+
+    func penSaid(_ report: PenTablet.Report?) {
+        guard let report, !trackpad.active else { return penUp(at: nil) }
+        let inRoot = penPoint(report.at), inWindow = root.convert(inRoot, to: nil), screen = window.convertPoint(toScreen: inWindow)
+        let onPage = canvas.convert(inRoot, from: root)
+        if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
+        switch (penDown, report.tip) {
+        case (nil, let tip):
+            // A popover, such as the line widths, is a window of its own above this one.
+            let over = NSApp.window(withWindowNumber: NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)) ?? window!
+            let page = over == window && window.contentView?.superview?.hitTest(inWindow)?.isDescendant(of: canvas) == true
+            (page ? NSCursor.crosshair : .arrow).set()
+            guard tip else { return }
+            penDown = page ? .page : .control(over)
+            if page {
+                canvas.begin(.pointer, at: onPage, pressure: report.pressure, ink: report.eraser ? .eraser : nil)
+            } else { click(.leftMouseDown, in: over, at: screen) }
+        case (.page, true): canvas.extend(.pointer, to: onPage, pressure: report.pressure)
+        case (.control(let over), true): click(.leftMouseDragged, in: over, at: screen)
+        case (_, false): penUp(at: screen)
+        }
+    }
+
+    private func penUp(at screen: CGPoint?) {
+        switch penDown {
+        case .page: canvas.end(.pointer)
+        case .control(let over): click(.leftMouseUp, in: over, at: screen ?? NSEvent.mouseLocation)
+        case nil: break
+        }
+        penDown = nil
+    }
+
+    /// Through the app's own queue, where a button that is being pressed looks for the release.
+    private func click(_ type: NSEvent.EventType, in over: NSWindow, at screen: CGPoint) {
+        NSEvent.mouseEvent(with: type, location: over.convertPoint(fromScreen: screen), modifierFlags: [],
+                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: over.windowNumber, context: nil,
+                           eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+            .map { NSApp.postEvent($0, atStart: false) }
+    }
 
     // MARK: Tools
 
