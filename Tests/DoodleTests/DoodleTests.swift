@@ -477,6 +477,36 @@ final class DoodleTests: XCTestCase {
         XCTAssertNotNil(js("return window.asked"))
     }
 
+    /// Characters made of separate strokes, on a line that climbs: each one keeps its parts where they were.
+    func testCharactersStayWhole() {
+        open()
+        js("""
+            const strokes = [], bar = (x0, y0, x1, y1) => strokes.push([...Array(9)].map((_, i) => [x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8]))
+            for (let i = 0; i < 6; i++) {
+              const x = 200 + i * 70, y = 500 - i * 12
+              bar(x + 8, y, x + 36, y); bar(x, y + 16, x + 44, y + 15); bar(x + 22, y + 15, x + 2, y + 44); bar(x + 24, y + 22, x + 44, y + 44)
+            }
+            window.parts = () => { const e = excalidraw.getSceneElements(); return e.map((p, i) => [p.x - e[i - i % 4].x, p.y - e[i - i % 4].y]).flat() }
+            window.feet = () => excalidraw.getSceneElements().filter((_, i) => i % 4 === 2).map(e => e.y + e.height)
+            window.strokes = strokes
+            """)
+        line(0.5, 0.9, 0.52, 0.9)
+        js("""
+            const one = excalidraw.getSceneElements()[0]
+            excalidraw.updateScene({ elements: strokes.map((p, i) => ({ ...one, id: 'c' + i, index: null, x: p[0][0], y: p[0][1], pressures: [], points: p.map(q => [q[0] - p[0][0], q[1] - p[0][1]]),
+              width: Math.abs(p[8][0] - p[0][0]), height: Math.abs(p[8][1] - p[0][1]) })) })
+            """)
+        settle(0.2)
+        let before = js("return parts()") as? [Double] ?? [], rose = js("return feet()") as? [Double] ?? []
+        type("u"); settle(0.2)
+        let after = js("return parts()") as? [Double] ?? [], level = js("return feet()") as? [Double] ?? []
+        XCTAssertEqual(before.count, 48); XCTAssertEqual(after.count, 48)
+        let most = zip(before, after).map { abs($0 - $1) }.max() ?? 99
+        print("WHOLE parts moved at most", most, "feet from", (rose.max() ?? 0) - (rose.min() ?? 0), "to", (level.max() ?? 99) - (level.min() ?? 0))
+        XCTAssertLessThan(most, 12)
+        XCTAssertLessThan((level.max() ?? 99) - (level.min() ?? 0), 15)
+    }
+
     /// Two lines written uphill and leaning come out level and upright, in their places; one undo brings them back.
     func testHandwritingIsStraightened() throws {
         size(900, 1099)
