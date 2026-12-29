@@ -23,6 +23,7 @@ final class DoodleTests: XCTestCase {
         app.build()
         size(1120, 760)
         app.window.alphaValue = 0
+        app.page.setValue(false, forKey: "windowOcclusionDetectionEnabled")  // a page nobody sees is given no frames
         app.window.ignoresMouseEvents = true
         app.window.orderFrontRegardless()
         XCTAssertTrue(wait(20) { self.app.page.ready })
@@ -54,7 +55,7 @@ final class DoodleTests: XCTestCase {
             answer = .some(try? $0.get())
         }
         wait(10) { answer != nil }
-        return answer ?? nil
+        return (answer ?? nil).flatMap { $0 is NSNull ? nil : $0 }  // null in the page is nil here
     }
 
     private func settle(_ seconds: Double = 0.15) {
@@ -346,6 +347,63 @@ final class DoodleTests: XCTestCase {
     private func type(_ key: String) {
         js("(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: '\(key)', code: '\(key.count == 1 ? "Key" + key.uppercased() : key)', bubbles: true, cancelable: true }))")
         settle(0.05)
+    }
+
+    func testTextAndDialogs() throws {
+        size(900, 1099)
+        open()
+        type("t")
+        pen(0.4, 0.5, 0xC0, 0); pen(0.4, 0.5); pen(0.4, 0.5, 0xC0, 0)
+        settle(0.3)
+        app.page.insertText("hello 한글")
+        settle(0.3)
+        js("document.activeElement?.blur()"); settle(0.2)
+        XCTAssertEqual(kinds, ["text"])
+        XCTAssertEqual(one("e?.text") as? String, "hello 한글")
+        for (name, dialog) in [("export", "{ name: 'imageExport' }"), ("mermaid", "{ name: 'ttd', tab: 'mermaid' }"), ("help", "{ name: 'help' }"), ("commands", "{ name: 'commandPalette' }")] {
+            js("excalidraw.updateScene({ appState: { openDialog: \(dialog) } })")
+            settle(1)
+            XCTAssertNotNil(js("return document.querySelector('.Modal') ? 1 : null"), name)
+            try picture(name)
+            js("excalidraw.updateScene({ appState: { openDialog: null } })"); settle(0.2)
+        }
+        js("excalidraw.toggleSidebar({ name: 'default', tab: 'library' })"); settle(0.6)
+        try picture("library")
+        print("LIBRARY", js("return [...document.querySelectorAll('a')].map(a => a.href).find(h => h.includes('libraries')) ?? 'no link'") as Any)
+    }
+
+    /// "Add to Excalidraw" on libraries.excalidraw.com comes back as a doodle:// link.
+    func testALibraryFromTheSiteIsAdded() throws {
+        guard ProcessInfo.processInfo.environment["DOODLE_ONLINE"] != nil else { throw XCTSkip("needs the internet") }
+        open()
+        var saved = 0, asked = ""
+        let old = app.page.onMessage
+        app.page.onMessage = { if $0 == "library" { saved = ($1["text"] as? String)?.count ?? 0 }; old($0, $1) }
+        js("window.confirm = t => { window.asked = t; return true }")
+        js("excalidraw.toggleSidebar({ name: 'default', tab: 'library' })"); settle(0.5)
+        let link = js("return [...document.querySelectorAll('a')].map(a => a.href).find(h => h.includes('libraries.excalidraw.com'))") as? String ?? ""
+        let token = URLComponents(string: link)?.queryItems?.first { $0.name == "token" }?.value ?? ""
+        let from = "https://libraries.excalidraw.com/libraries/youritjang/software-architecture.excalidrawlib".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        app.application(NSApp, open: [URL(string: "doodle://library#addLibrary=\(from)&token=\(token)")!])
+        wait(15) { saved > 1000 }
+        asked = js("return window.asked ?? ''") as? String ?? ""
+        settle(0.5)
+        try picture("library-added")
+        print("LIBRARY saved characters", saved, "asked:", asked, "error:", one("s.errorMessage") as Any)
+        XCTAssertGreaterThan(saved, 1000)
+    }
+
+    func testHowFastThePenIs() {
+        open()
+        js("window.at = []; addEventListener('pointermove', () => at.push(Date.now()), true); window.frames = 0; const f = () => { frames++; requestAnimationFrame(f) }; f()")
+        settle(0.5)
+        var sent: [Double] = []
+        pen(0.3, 0.5, 0xC0, 0); js("at.length = 0"); js("window.f0 = [frames, performance.now()]")
+        for i in 0..<100 { sent.append(Date().timeIntervalSince1970 * 1000); pen(0.3 + Double(i) * 0.002, 0.5) }
+        let rate = js("return (frames - f0[0]) / (performance.now() - f0[1]) * 1000") as? Double ?? 0
+        pen(0.5, 0.5, 0xC0, 0); settle()
+        let at = (js("return at") as? [Double] ?? []).suffix(99), lag = zip(at, sent.suffix(99)).map { $0 - $1 }.sorted()
+        print("LAG events", at.count, "median ms", lag[lag.count / 2], "slowest tenth", lag[lag.count * 9 / 10], "frames a second", rate, js("return document.visibilityState") as Any)
     }
 
     func testLooks() throws {
