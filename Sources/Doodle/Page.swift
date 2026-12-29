@@ -75,6 +75,29 @@ final class Page: WKWebView {
         onMessage(name, message)
     }
 
+    // MARK: Zoom, with Control or Command and a wheel or two fingers, or by a pinch. The page's own way redraws every line each step.
+
+    private var zooming = false  // the fingers on the trackpad came down with the key held
+
+    override func scrollWheel(with event: NSEvent) {
+        let key = !event.modifierFlags.isDisjoint(with: [.control, .command]) && !event.modifierFlags.contains(.shift), by = event.scrollingDeltaY
+        guard event.hasPreciseScrollingDeltas else {
+            // A slow click of a wheel says a tenth of a line and a quick one several, but each should be felt.
+            return key ? zoom("wheel", by == 0 ? 0 : (by < 0 ? -1 : 1) * (0.09 + 0.04 * min(abs(by), 3)), event) : super.scrollWheel(with: event)
+        }
+        if event.momentumPhase == [] { zooming = key }
+        guard zooming else { return super.scrollWheel(with: event) }
+        if event.momentumPhase == [] { zoom("fingers", by * 0.004, event) }  // it stops when the fingers lift
+    }
+
+    override func magnify(with event: NSEvent) { zoom("pinch", log(max(0.2, 1 + event.magnification)), event) }
+
+    private func zoom(_ kind: String, _ by: Double, _ event: NSEvent) {
+        guard ready, by != 0 else { return }
+        let at = convert(event.locationInWindow, from: nil)
+        send("zoom", [kind, by, at.x, at.y]) { _ in }
+    }
+
     // MARK: A pen or finger as the page's pointer
 
     enum Phase { case hover, down, move, up }

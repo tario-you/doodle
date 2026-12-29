@@ -588,12 +588,71 @@ final class DoodleTests: XCTestCase {
     }
 
     /// Turns of a mouse wheel with Control held, as macOS sends them.
-    private func turnWheel(_ lines: Int32, control: Bool = true, pixels: Bool = false) {
+    private func turnWheel(_ lines: Int32, control: Bool = true, pixels: Bool = false, slow: Bool = false, coasting: Bool = false) {
         let e = CGEvent(scrollWheelEvent2Source: nil, units: pixels ? .pixel : .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!
         e.flags = control ? .maskControl : []
+        if slow { e.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0.1) }
+        if coasting { e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2) }
         let at = app.window.convertPoint(toScreen: NSPoint(x: 560, y: 380))
         e.location = CGPoint(x: at.x, y: NSScreen.screens[0].frame.maxY - at.y)
         app.page.scrollWheel(with: NSEvent(cgEvent: e)!)
+    }
+
+    /// On a page full of strokes, seen from afar so that all of them show, each step of a pinch reaches the page within a few frames.
+    func testPinchKeepsUp() throws {
+        size(1600, 1000)
+        open()
+        js("""
+            const curl = (x, y, n) => Array.from({ length: 60 }, (_, i) => [x + i * 2 + 12 * Math.sin(i / 3 + n), y + 30 * Math.cos(i / 4 + n), .5]).flat()
+            await doodle.open('x.svg', JSON.stringify(Array.from({ length: 500 }, (_, n) => ({ ink: 'black', width: 1.2, hasPressure: false, points: curl(n % 25 * 150, Math.floor(n / 25) * 90, n) }))))
+            excalidraw.updateScene({ appState: { zoom: { value: .3 }, scrollX: 200, scrollY: 300 } })
+            window.steps = []; let last = 0
+            const f = () => { const z = excalidraw.getAppState().zoom.value; if (z !== last) { last = z; steps.push(Date.now()) } requestAnimationFrame(f) }; f()
+            """)
+        settle(0.6)
+        js("steps.length = 0")
+        var sent: [Double] = []
+        pinch(0, 1)
+        for i in 0..<60 { sent.append(Date().timeIntervalSince1970 * 1000); pinch(i % 20 < 10 ? 0.02 : -0.02, 2); RunLoop.main.run(until: Date().addingTimeInterval(0.016)) }
+        pinch(0, 4)
+        settle(0.3)
+        let steps = js("return steps") as? [Double] ?? [], late = sent.compactMap { s in steps.first { $0 >= s }.map { $0 - s } }.sorted()
+        print("PINCH seen", steps.count, "of 60, late median", late[late.count / 2], "90th", late[late.count * 9 / 10], "worst", late.last!)
+        XCTAssertGreaterThan(steps.count, 45)
+        XCTAssertLessThan(late[late.count / 2], 34)
+    }
+
+    /// Slow clicks of a mouse wheel each count and run into each other; a swipe of two fingers is no leap, and stops when they lift.
+    func testEachWayToZoomFeelsRight() {
+        open()
+        let zoom = { self.js("return excalidraw.getAppState().zoom.value") as? Double ?? 0 }
+        js("window.seen = []; const f = () => { seen.push(excalidraw.getAppState().zoom.value); requestAnimationFrame(f) }; f()")
+        for _ in 0..<8 { turnWheel(1, slow: true); RunLoop.main.run(until: Date().addingTimeInterval(0.11)) }
+        let still = js("const s = seen.slice(20, 90); return s.filter((z, i) => i && z === s[i - 1]).length") as? Int ?? 99
+        settle(0.7)
+        let wheel = zoom()
+        print("WHEEL eight slow clicks", wheel, "frames standing still", still)
+        XCTAssertEqual(wheel, exp(8 * 0.094), accuracy: 0.15)
+        XCTAssertLessThan(still, 25)
+        for _ in 0..<30 { turnWheel(-8, pixels: true); RunLoop.main.run(until: Date().addingTimeInterval(0.008)) }
+        settle(0.4)
+        let fingers = zoom()
+        XCTAssertEqual(fingers, wheel * exp(-30 * 8 * 0.004), accuracy: 0.1)
+        for _ in 0..<10 { turnWheel(-8, pixels: true, coasting: true) }
+        settle(0.3)
+        XCTAssertEqual(zoom(), fingers, accuracy: 0.001, "coasting does not go on zooming")
+    }
+
+    /// A pinch on the trackpad, as macOS sends it: phase 1 begins, 2 goes on, 4 ends.
+    private func pinch(_ by: Double, _ phase: Int64) {
+        let e = CGEvent(source: nil)!
+        e.type = CGEventType(rawValue: 29)!
+        for (field, value) in [(110, 8), (132, phase)] as [(UInt32, Int64)] { e.setIntegerValueField(CGEventField(rawValue: field)!, value: value) }
+        e.setDoubleValueField(CGEventField(rawValue: 113)!, value: by)
+        let at = app.window.convertPoint(toScreen: NSPoint(x: 700, y: 480))
+        e.location = CGPoint(x: at.x, y: NSScreen.screens[0].frame.maxY - at.y)
+        guard let event = NSEvent(cgEvent: e), event.type == .magnify else { return XCTFail("no pinch") }
+        app.page.magnify(with: event)
     }
 
     func testControlWheelZoomsSmoothly() throws {

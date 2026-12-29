@@ -165,20 +165,24 @@ for (const [type, missed, was] of [['mousedown', 'pointerdown', false], ['mouseu
   e.target.dispatchEvent(new PointerEvent(missed, { clientX, clientY, shiftKey, altKey, metaKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: was ? 0 : 1, bubbles: true, cancelable: true, composed: true }))
 }, true)
 
-// MARK: Zoom. The editor jumps a tenth or more at each turn of the wheel. Here the wheel sets where to go, and every frame goes part of the way.
+// MARK: Zoom. The Mac tells how far (Page.swift), and every frame goes part of the way there: all of it for a pinch, which the
+// picture must stick to, a little less for two fingers, and slowly for a mouse wheel, so that its clicks run into each other.
 
-const zoom = { left: 0, at: [0, 0], time: 0, frame: 0, rest: 0 }  // left: how far still to go, as a logarithm
-addEventListener('wheel', e => {
-  if (!api || !(e.ctrlKey || e.metaKey) || e.shiftKey || !e.deltaY || !onCanvas(e)) return
-  e.preventDefault()
-  e.stopImmediatePropagation()
-  const by = -Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 10) * 0.013
+const zoom = { left: 0, at: [0, 0], time: 0, frame: 0, rest: 0, slow: 0 }  // left: how far still to go, as a logarithm
+const SLOW = { pinch: 0, fingers: 20, wheel: 85 }  // in ms
+function zoomBy(kind, by, x, y) {
+  if (!api || !document.elementFromPoint(x, y)?.classList.contains('excalidraw__canvas')) return
   zoom.left = Math.sign(by) === Math.sign(zoom.left) ? zoom.left + by : by  // turning back answers at once
-  zoom.at = [e.clientX, e.clientY]
-  if (!zoom.frame) { zoom.time = performance.now(); zoom.frame = requestAnimationFrame(glide) }
-}, { capture: true, passive: false })
+  zoom.at = [x, y]
+  zoom.slow = SLOW[kind]
+  if (zoom.frame) return
+  const now = performance.now(), idle = now - zoom.time > 7
+  zoom.time = now
+  if (kind === 'pinch' && idle) glide(now)  // at once, not a frame later
+  else zoom.frame = requestAnimationFrame(glide)
+}
 function glide(time) {
-  const now = state(), part = 1 - Math.exp(-Math.max(1, Math.min(50, time - zoom.time)) / 50)
+  const now = state(), part = zoom.slow ? 1 - Math.exp(-Math.max(1, Math.min(50, time - zoom.time)) / zoom.slow) : 1
   const by = Math.abs(zoom.left) < 0.002 ? zoom.left : zoom.left * part
   const old = now.zoom.value, value = Math.max(0.1, Math.min(30, old * Math.exp(by)))
   const x = zoom.at[0] - now.offsetLeft, y = zoom.at[1] - now.offsetTop
@@ -449,7 +453,7 @@ function Page() {
 
 window.doodle = {
   get busy() { return !!tidying },
-  open, flush, status, undo, redo, clear, exportImage, heard, tidy,
+  open, flush, status, zoom: zoomBy, undo, redo, clear, exportImage, heard, tidy,
   answer: (id, r) => { asked.get(id)?.(r) },
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
