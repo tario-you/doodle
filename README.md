@@ -32,7 +32,7 @@ Each tool shows its key on its button.
 | ⌘N | Scratch page |
 | ? | All other keys |
 
-U finds the handwriting and types it: each line becomes text where it was, in the same colour and about the same size. The Mac does the reading, so nothing is sent anywhere. It types its best guess for every word, so messy ones can come out wrong: double-click a line to correct it, or press ⌘Z to have your writing back. Drawings stay, and so do formulas, Chinese and anything not in English, straightened.
+U finds the handwriting and types it: each line becomes text where it was, in the same colour. All text comes out in one font and one size, also text that was already typed, so pressing U again evens out a page. The Mac does the reading, so nothing is sent anywhere. It types its best guess for every word, so messy ones can come out wrong: double-click a line to correct it, or press ⌘Z to have your writing back. Drawings stay, and so do formulas, Chinese and anything not in English, straightened.
 
 ## Install
 
