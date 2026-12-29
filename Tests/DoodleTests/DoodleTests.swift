@@ -293,7 +293,7 @@ final class DoodleTests: XCTestCase {
         wait(20) { done }
         print("NOTE save seconds", said)
         let go = Date()
-        type("u")
+        tidy()
         print("NOTE straightened in seconds", Date().timeIntervalSince(go))
         try picture("note-straightened")
     }
@@ -464,6 +464,52 @@ final class DoodleTests: XCTestCase {
         XCTAssertNotNil(js("return window.asked"))
     }
 
+    /// U, or the button, until the Mac has read the page.
+    private func tidy(_ press: String? = nil) {
+        if let press { js(press) } else { type("u") }
+        settle()
+        XCTAssertTrue(wait(30) { js("return doodle.busy") as? Bool == false })
+        settle()
+    }
+
+    /// Slanted, climbing words become clean letters in the same colour and place. What is not a word stays, and one undo brings the ink back.
+    func testHandwritingIsWrittenAgain() throws {
+        size(1120, 760)
+        open()
+        let letters = try String(contentsOf: Self.repo.appendingPathComponent("web/letters/EMSDelight.svg"), encoding: .utf8)
+        app.page.callAsyncJavaScript("window.pens = new DOMParser().parseFromString(text, 'text/xml')", arguments: ["text": letters], in: nil, in: .page)
+        js("""
+            const shapes = [], say = (words, x0, y0, ink) => { let x = 0
+              for (const c of words) { const g = [...pens.querySelectorAll('glyph')].find(g => g.getAttribute('unicode') === c)
+                for (const d of (g.getAttribute('d') ?? '').split(/(?=M)/)) { if (!d.trim()) continue
+                  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); const n = Math.max(4, Math.round(p.getTotalLength() / 25))
+                  shapes.push({ ink, width: 1.2, hasPressure: false, points: Array.from({ length: n + 1 }, (_, i) => p.getPointAtLength(p.getTotalLength() * i / n)).flatMap(q => {
+                    const a = (x + q.x + q.y * .25) * .06, b = -q.y * .06 + 1.2 * Math.sin(a / 9); return [x0 + a, y0 + b - a * .15, .5] }) }) }
+                x += +g.getAttribute('horiz-adv-x') * 1.1 } }
+            say('everything original', 200, 300, 'black'); say('makes people happy', 200, 420, 'red'); say('xqzvk', 200, 560, 'black')
+            await doodle.open('x.svg', JSON.stringify(shapes))
+            """)
+        settle()
+        let look = "return excalidraw.getSceneElements().map(e => [e.x, e.y, e.width, e.height].map(v => Math.round(v * 100) / 100).join()).join(' ')"
+        let count = "const e = excalidraw.getSceneElements(), n = e.filter(e => e.customData?.neat); return [e.length, n.length, n.filter(e => e.strokeColor === '#f0443a').length, Math.min(...n.map(e => e.x)), e.length - n.length]"
+        let before = js(look) as? String, all = try XCTUnwrap(js("return excalidraw.getSceneElements().length") as? Int)
+        try picture("neat-before")
+        let start = Date()
+        tidy()
+        let after = try XCTUnwrap(js(count) as? [Double])
+        print("NEAT strokes before", all, "after", after, "seconds", Date().timeIntervalSince(start))
+        try picture("neat-after")
+        XCTAssertGreaterThan(after[1], 25, "the words are written again")
+        XCTAssertGreaterThan(after[2], 10, "in their own colour")
+        XCTAssertEqual(after[3], 200, accuracy: 40, "where they were")
+        XCTAssertGreaterThan(after[4], 4, "what is no word stays as ink")
+        js("doodle.undo()"); settle()
+        XCTAssertEqual(js(look) as? String, before, "one undo brings the ink back")
+        // Undo while it is still reading does too, and nothing comes after it.
+        type("u"); js("doodle.undo()"); settle(3)
+        XCTAssertEqual(js(look) as? String, before)
+    }
+
     /// Characters made of separate strokes, on a line that climbs: each one keeps its parts where they were.
     func testCharactersStayWhole() {
         open()
@@ -485,7 +531,7 @@ final class DoodleTests: XCTestCase {
             """)
         settle(0.2)
         let before = js("return parts()") as? [Double] ?? [], rose = js("return feet()") as? [Double] ?? []
-        type("u"); settle(0.2)
+        tidy(); settle(0.2)
         let after = js("return parts()") as? [Double] ?? [], level = js("return feet()") as? [Double] ?? []
         XCTAssertEqual(before.count, 48); XCTAssertEqual(after.count, 48)
         let most = zip(before, after).map { abs($0 - $1) }.max() ?? 99
@@ -522,7 +568,7 @@ final class DoodleTests: XCTestCase {
         let before = try XCTUnwrap(js(measure) as? [Double])
         XCTAssertGreaterThan(before[0], 35)
         try picture("tidy-before")
-        type("u"); settle()
+        tidy()
         let after = try XCTUnwrap(js(measure) as? [Double])
         print("TIDY before", before, "after", after)
         try picture("tidy-after")
@@ -535,7 +581,7 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(js(measure) as? [Double])[0], before[0], accuracy: 0.001)
         // Only what is selected, when something is.
         js("const e = excalidraw.getSceneElements(); excalidraw.updateScene({ appState: { selectedElementIds: Object.fromEntries(e.slice(0, 10).map(e => [e.id, true])) } })")
-        js("document.querySelector('[data-testid=toolbar-straighten]').click()"); settle()
+        tidy("document.querySelector('[data-testid=toolbar-straighten]').click()")
         let part = try XCTUnwrap(js(measure) as? [Double])
         XCTAssertLessThan(part[0], 2)
         XCTAssertEqual(part[1], before[1], accuracy: 0.001)

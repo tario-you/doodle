@@ -4,6 +4,8 @@ import {
   CaptureUpdateAction as Capture, CommandPalette, Excalidraw, MainMenu, applyDarkModeFilter, exportScene, getCommonBounds,
   getSceneVersion, newElementWith, restoreElements, useHandleLibrary,
 } from '@excalidraw/excalidraw'
+import { letters, neat } from './neat.js'
+import pen from './letters/EMSDelight.svg'
 import { straighten } from './straighten.js'
 import '@excalidraw/excalidraw/index.css'
 import './doodle.css'
@@ -52,7 +54,7 @@ const version = () => `${getSceneVersion(all())} ${paper()}`
 
 async function open(to, text) {
   await flush()
-  path = null
+  path = tidying = null
   const data = JSON.parse(text || '[]'), old = Array.isArray(data)
   const elements = old ? data.filter(s => s.points.length > 2).map(fromStroke) : restoreElements(data.elements, null, { repairBindings: true })
   if (data.files) api.addFiles(Object.values(data.files))
@@ -201,9 +203,20 @@ function pick(color) {
 }
 
 const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
-/// The selected handwriting, or all of it: level, upright and on its lines. One undo brings it back.
-function tidy() {
-  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked)
+/// The Mac reads the lines and picks between words; see Reader.swift. No answer is an empty one.
+const asked = new Map()
+const ask = (t, m) => new Promise(done => {
+  const id = `${t}${asked.size}${performance.now()}`, end = r => { clearTimeout(late); asked.delete(id); done(r ?? []) }, late = setTimeout(end, 20000)
+  asked.set(id, end)
+  tell(t, { id, ...m })
+})
+let font = null, tidying = null  // tidying: puts the ink back as it was, while it is being read
+
+/// The selected handwriting, or all of it: level, upright and on its lines, and then each word that can be read for sure in
+/// clean letters. One undo brings it all back.
+async function tidy() {
+  if (tidying) return
+  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked && !e.customData?.neat)
   const some = ink.some(e => chosen[e.id]) ? ink.filter(e => chosen[e.id]) : ink
   const moved = straighten(some.map(e => {
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2, cos = Math.cos(e.angle), sin = Math.sin(e.angle)
@@ -212,15 +225,43 @@ function tidy() {
       return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
     }) }
   }))
-  if (!moved.size) return api.setToast({ message: 'No handwriting to straighten here', duration: 3000 })
-  scene(all().map(e => {
+  if (!moved.size) return api.setToast({ message: 'No handwriting to tidy here', duration: 3000 })
+  const before = all()
+  scene(before.map(e => {
     const to = moved.get(e.id)
     if (!to) return e
     const [x, y] = to[0], points = to.map(p => [p[0] - x, p[1] - y])
     return newElementWith(e, { x, y, angle: 0, points, ...box(points) })
-  }), Capture.IMMEDIATELY)
+  }), Capture.EVENTUALLY)
+  const at = path, was = new Map(before.map(e => [e.id, e])), now = new Map(all().map(e => [e.id, e]))
+  // What was changed or erased meanwhile stays that way.
+  const same = id => now.get(id) === all().find(e => e.id === id)
+  const back = () => scene(all().map(e => moved.has(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e), Capture.NEVER)
+  const mine = tidying = () => { tidying = null; back() }
+
+  const lines = moved.lines.filter(l => !l.characters).map(l => ({ ...l, strokes: l.ids.map(id => ({ id, points: moved.get(id) })) }))
+  const readings = lines.length ? await ask('read', { lines: lines.map(l => l.strokes.map(s => s.points)) }) : []
+  const { words, moves } = await neat(lines, readings, font ??= letters(pen), asks => ask('choose', { asks }))
+  if (tidying !== mine || path !== at) return
+  tidying = null
+  const gone = new Set(), made = []
+  for (const { ids, lines } of words) if (ids.every(same)) {
+    const like = now.get(ids[0])
+    ids.forEach(id => gone.add(id))
+    for (const line of lines) {
+      const { x, y, points, width, height, id, index, seed } = inkOf(line)
+      made.push({ ...like, x, y, points, width, height, id, index, seed, customData: { ...like.customData, neat: true } })
+    }
+  }
+  const done = [...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true })
+    : moves.has(e.id) && same(e.id) ? newElementWith(e, { x: e.x + moves.get(e.id) }) : e), ...made]
+  // Back and done again in one go, so one undo brings all of it back.
+  back()
+  const last = new Map(all().map(e => [e.id, e.version]))
+  scene(done.map(e => last.has(e.id) && last.get(e.id) >= e.version && moved.has(e.id) ? newElementWith(e, { version: last.get(e.id) + 1 }) : e), Capture.IMMEDIATELY)
 }
-const undo = () => press('z', 'KeyZ'), redo = () => press('z', 'KeyZ', { shiftKey: true })
+const inkOf = line => ink(line.flatMap(([x, y]) => [x, y, 0.5]), PENS.black, WIDTHS.medium)
+const undo = () => tidying ? tidying() : press('z', 'KeyZ'), redo = () => press('z', 'KeyZ', { shiftKey: true })
 const clear = () => scene(all().map(e => e.isDeleted ? e : newElementWith(e, { isDeleted: true })), Capture.IMMEDIATELY)
 const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { name: 'imageExport' } })
 
@@ -231,7 +272,7 @@ window.addEventListener('keydown', e => {
   const act = bare && !e.shiftKey && { 1: () => pick(PENS.black), 2: () => pick(PENS.red), 3: () => pick(PENS.blue), 4: () => pick(PENS.green),
     u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
     || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
-    || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear }[e.key]
+    || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear, z: tidying }[e.key]
   if (!act) return
   e.preventDefault()
   e.stopImmediatePropagation()
@@ -407,7 +448,9 @@ function Page() {
 }
 
 window.doodle = {
+  get busy() { return !!tidying },
   open, flush, status, undo, redo, clear, exportImage, heard, tidy,
+  answer: (id, r) => { asked.get(id)?.(r) },
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
 }
