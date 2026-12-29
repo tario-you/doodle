@@ -199,9 +199,36 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(s.points[1], from.y, accuracy: 0.01)
         XCTAssertEqual(s.points[2], 1000.0 / 8191, accuracy: 0.001)
         XCTAssertEqual(s.points[5], 1, accuracy: 0.001)
-        app.penSaid(pen(0.5, 0.5, switches: 0xC5))  // the eraser takes it
-        app.penSaid(nil)
-        XCTAssertTrue(app.canvas.strokes.isEmpty)
+    }
+
+    func testPenButtonSwitchesToTheEraserAndBack() {
+        func press(_ button: UInt8) {  // held for a while, as a finger does
+            for _ in 0..<20 { app.penSaid(pen(0.2, 0.2, 0, switches: 0xC0 | button)) }
+            app.penSaid(pen(0.2, 0.2, 0, switches: 0xC0))
+        }
+        func line(_ y: Double) {
+            app.penSaid(pen(0.4, y))
+            app.penSaid(pen(0.6, y))
+            app.penSaid(pen(0.6, y, 0, switches: 0xC0))
+        }
+        for (button, ink) in [(UInt8(2), Ink.black), (4, .blue), (2, .red)] {  // the H640P's two buttons
+            app.pick(ink)
+            line(0.5)
+            XCTAssertEqual(app.canvas.strokes.map(\.ink), [ink])
+            press(button)
+            XCTAssertEqual(app.state.ink, .eraser)
+            line(0.5)
+            XCTAssertTrue(app.canvas.strokes.isEmpty)
+            press(button)
+            XCTAssertEqual(app.state.ink, ink)
+        }
+        app.pick(.eraser)  // the eraser picked by key or toolbar: the button still goes back
+        press(2)
+        XCTAssertEqual(app.state.ink, .red)
+        app.penSaid(pen(0.2, 0.2, 0, switches: 0xC2))
+        app.penSaid(nil)  // lifted away with the button held, then back: still one press
+        app.penSaid(pen(0.2, 0.2, 0, switches: 0xC2))
+        XCTAssertEqual(app.state.ink, .eraser)
     }
 
     /// Sixteen short strokes side by side, from one edge of the tablet to the other, as the H640P's own bytes.
