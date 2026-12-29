@@ -32,6 +32,8 @@ Each tool shows its key on its button.
 | ⌘N | Scratch page |
 | ? | All other keys |
 
+Straightening keeps characters written over each other as they are, since it cannot tell which stroke belongs to which.
+
 ## Install
 
 Needs macOS 26, Xcode 26 or later, and Node 20 or later to bundle the editor.
