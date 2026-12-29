@@ -17,6 +17,8 @@ Pen lines are one width however hard you press. The properties panel can turn pr
   - A finger draws, like a pen. To find your place without looking down, hold **Hold to aim** with your thumb: the finger then only moves a dot on the Mac. Let go, and the next stroke starts at the dot.
   - Two fingers move and zoom the part of the page the phone shows.
 
+Each tool shows its key on its button.
+
 | Key | |
 | --- | --- |
 | 1 to 4 | Black, red, blue, green |

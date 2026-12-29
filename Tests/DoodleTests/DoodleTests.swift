@@ -178,6 +178,40 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(kinds, [])  // and no ink under them
     }
 
+    /// The key printed on each tool is the one that picks it, at every width of the toolbar.
+    func testEveryToolShowsTheKeyThatPicksIt() throws {
+        for w in [600.0, 900, 1120] {
+            size(w, 1000)
+            open()
+            settle(0.3)
+            let shown = js("""
+                return [...document.querySelectorAll('.App-toolbar [data-testid^=toolbar-]')].map(e => {
+                  const button = e.closest('.ToolIcon') ?? e, key = button.querySelector('.ToolIcon__keybinding')
+                  return [e.dataset.testid.slice(8), key && getComputedStyle(key).display !== 'none' ? key.textContent : '']
+                })
+                """) as? [[String]] ?? []
+            print("KEYS", Int(w), shown.map { $0.joined(separator: "=") })
+            XCTAssertGreaterThanOrEqual(shown.count, 6)
+            for tool in shown where tool[0] != "lock" {
+                XCTAssertEqual(tool[1].count, 1, "\(tool[0]) shows no key at \(w)")
+                js("excalidraw.setActiveTool({ type: 'laser' })"); settle(0.05)
+                type(tool[1].lowercased())
+                XCTAssertEqual(one("s.activeTool.type") as? String, tool[0], "\(tool[1]) at \(w)")
+            }
+            js("excalidraw.setActiveTool({ type: 'freedraw' })"); settle(0.2)
+            try picture("keys-\(Int(w))")
+        }
+        size(600, 1000)
+        for (name, open) in [("pen", "[data-testid=toolbar-freedraw]"), ("more", ".App-toolbar [data-testid=dropdown-menu-button], .App-toolbar__extra-tools-trigger")] {
+            js("document.querySelector('\(open)')?.click()"); settle(0.4)
+            try picture("keys-\(name)")
+            type("Escape"); settle(0.2)
+        }
+        js("excalidraw.updateScene({ appState: { openDialog: { name: 'help' } } })"); settle(0.6)
+        let help = js("return document.querySelector('.HelpDialog__island--tools').innerText") as? String ?? "1"
+        XCTAssertNil(help.rangeOfCharacter(from: CharacterSet(charactersIn: "1234")), "1 to 4 are colours")
+    }
+
     func testPenButtonSwitchesToTheEraserAndBack() {
         open()
         func press(_ button: UInt8) {  // held for a while, as a finger does

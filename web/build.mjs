@@ -7,14 +7,29 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url)), out = process.argv[2] ?? join(here, '../.build/page')
 const prod = join(here, 'node_modules/@excalidraw/excalidraw/dist/prod')
 
-/// The pen's three widths. Excalidraw draws an even pen line 2.8 times as wide as this number: 0.8, 1.2 and 2.5 on the page.
-const widths = {
-  name: 'pen widths',
+/// What Doodle changes in the editor. A build stops if Excalidraw's text is no longer what is expected here.
+const changes = [
+  // The pen's three widths. Excalidraw draws an even pen line 2.8 times as wide as this number: 0.8, 1.2 and 2.5 on the page.
+  [/@excalidraw\/common\/dist\/prod\/index\.js$/, [['{thin:.5,medium:1,bold:2,extraBold:4}', '{thin:.286,medium:.429,bold:.893,extraBold:1.786}']]],
+  [/@excalidraw\/excalidraw\/dist\/prod\/index\.js$/, [
+    // 1 to 4 pick Doodle's colours, so they are no tool's key, on its tip or in Help.
+    ...['V', 'R', 'D', 'O'].flatMap((key, i) => [[`letterKey:dt.${key},numericKey:dt[${i + 1}]`, `letterKey:dt.${key}`], [`shortcuts:[mt.${key},mt[${i + 1}]]`, `shortcuts:[mt.${key}]`]]),
+    // The hand shows its key like the others, and so do select and the pen, whose buttons open a small menu. V picks the lasso once it is chosen there.
+    ['Fe(Mu,{...d,hideKeyBinding:!0})', 'Fe(Mu,{...d})'],
+    ['title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n', 'keyBindingLabel:ks(a.type==="lasso"?"selection":a.type).replace("Shift+","⇧"),title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n'],
+    ['checked:c===u,disabled:ut(t,u),title:Cu(u)', 'checked:c===u,disabled:ut(t,u),keyBindingLabel:ks(u)?.replace("Shift+","⇧"),title:Cu(u)'],
+  ]],
+]
+const ours = {
+  name: "Doodle's changes",
   setup(b) {
-    b.onLoad({ filter: /@excalidraw\/common\/dist\/prod\/index\.js$/ }, ({ path }) => {
-      const theirs = '{thin:.5,medium:1,bold:2,extraBold:4}', code = readFileSync(path, 'utf8')
-      if (code.split(theirs).length !== 2) throw new Error('Excalidraw changed how it keeps pen widths')
-      return { contents: code.replace(theirs, '{thin:.286,medium:.429,bold:.893,extraBold:1.786}'), loader: 'js' }
+    for (const [filter, edits] of changes) b.onLoad({ filter }, ({ path }) => {
+      let contents = readFileSync(path, 'utf8')
+      for (const [theirs, mine] of edits) {
+        if (contents.split(theirs).length !== 2) throw new Error(`Excalidraw changed: ${theirs}`)
+        contents = contents.replace(theirs, mine)
+      }
+      return { contents, loader: 'js' }
     })
   },
 }
@@ -23,7 +38,7 @@ rmSync(out, { recursive: true, force: true })
 await build({
   entryPoints: [join(here, 'page.jsx')], outdir: out, bundle: true, splitting: true, format: 'esm', minify: true,
   jsx: 'automatic', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'process.env.IS_PREACT': '"false"' },
-  loader: { '.woff2': 'file' }, external: ['/fonts/*'], target: 'safari26', plugins: [widths], logLevel: 'warning',
+  loader: { '.woff2': 'file' }, external: ['/fonts/*'], target: 'safari26', plugins: [ours], logLevel: 'warning',
 })
 cpSync(join(here, 'index.html'), join(out, 'index.html'))
 cpSync(join(prod, 'fonts'), join(out, 'fonts'), { recursive: true })
