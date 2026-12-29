@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Corner marks around the part of the page the trackpad or phone covers. A phone's can be dragged by a corner.
+/// Corner marks around the part of the page the trackpad, pen tablet or phone covers. A phone's can be dragged by a corner.
 final class FrameMarks: NSView {
     private let marks = CAShapeLayer()
     private var grips: [CGRect] = []
@@ -69,6 +69,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     lazy var trackpad = Trackpad(canvas: canvas)
     let pen = PenTablet()
     private var penDown: PenTarget?
+    private var penNear = false
     let scroll = NSScrollView()
     let marks = FrameMarks(frame: .zero)
     let root = RootView(frame: NSRect(x: 0, y: 0, width: 1120, height: 760))
@@ -237,16 +238,26 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
 
     private enum PenTarget { case page, control(NSWindow) }
 
-    /// Where a spot on the tablet lands in the window. The tablet keeps its shape, so circles stay round: it is made
-    /// just big enough to cover the window, and the thin strip left over on two sides stops at the window's edge.
+    /// The part of the window the tablet covers: the largest area of the tablet's shape that fits. So all of the tablet
+    /// draws and circles stay round, in a tall window too.
+    var penArea: CGRect {
+        let b = root.bounds, w = min(b.width, b.height * pen.aspect), h = w / pen.aspect
+        return CGRect(x: b.midX - w / 2, y: b.midY - h / 2, width: w, height: h)
+    }
+
+    /// Where a spot on the tablet lands in the window. The last point stays inside, where clicks still count.
     func penPoint(_ at: CGPoint) -> CGPoint {
-        let b = root.bounds, w = max(b.width, b.height * pen.aspect), h = w / pen.aspect
-        return CGPoint(x: min(max(b.midX + (at.x - 0.5) * w, b.minX), b.maxX - 1),
-                       y: min(max(b.midY + (0.5 - at.y) * h, b.minY + 1), b.maxY))
+        let a = penArea
+        return CGPoint(x: min(a.minX + at.x * a.width, a.maxX - 1), y: max(a.maxY - at.y * a.height, a.minY + 1))
     }
 
     func penSaid(_ report: PenTablet.Report?) {
-        guard let report, !trackpad.active else { return penUp(at: nil) }
+        let near = report != nil && !trackpad.active
+        if near != penNear {
+            penNear = near
+            updateMarks()
+        }
+        guard let report, near else { return penUp(at: nil) }
         let inRoot = penPoint(report.at), inWindow = root.convert(inRoot, to: nil), screen = window.convertPoint(toScreen: inWindow)
         let onPage = canvas.convert(inRoot, from: root)
         if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
@@ -349,6 +360,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     private func updateMarks() {
         if trackpad.active {
             marks.show(area(aspect: trackpad.aspect))
+        } else if penNear {
+            marks.show(penArea.insetBy(dx: 6, dy: 6))
         } else if server.connected, let v = phoneView {
             marks.show(marks.convert(v, from: canvas), movable: true)
         } else {

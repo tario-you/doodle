@@ -167,17 +167,21 @@ final class DoodleTests: XCTestCase {
         return b.withUnsafeBufferPointer { PenTablet.Report($0, max: CGSize(width: 32_000, height: 20_000)) }
     }
 
-    func testTheTabletIsTheWindow() {
-        for size in [NSSize(width: 1120, height: 760), NSSize(width: 1500, height: 600), NSSize(width: 560, height: 900)] {
+    func testAllOfTheTabletDrawsInAnyWindow() {
+        // The second is a third of a screen, tall and narrow.
+        for size in [NSSize(width: 1120, height: 760), NSSize(width: 600, height: 1131), NSSize(width: 1500, height: 600)] {
             app.window.setContentSize(size)
             app.root.layoutSubtreeIfNeeded()
-            let b = app.root.bounds
-            let a = app.penPoint(.zero), z = app.penPoint(CGPoint(x: 1, y: 1)), mid = app.penPoint(CGPoint(x: 0.5, y: 0.5))
-            XCTAssertEqual(a.x, b.minX, accuracy: 1); XCTAssertEqual(a.y, b.maxY, accuracy: 1)  // corner to corner
-            XCTAssertEqual(z.x, b.maxX, accuracy: 1); XCTAssertEqual(z.y, b.minY, accuracy: 1)
-            XCTAssertEqual(mid.x, b.midX, accuracy: 1); XCTAssertEqual(mid.y, b.midY, accuracy: 1)
-            let right = app.penPoint(CGPoint(x: 0.5 + 10.0 / 160, y: 0.5)), down = app.penPoint(CGPoint(x: 0.5, y: 0.5 + 10.0 / 100))
-            XCTAssertEqual(right.x - mid.x, mid.y - down.y, accuracy: 0.01)  // 10 mm is as long across as down
+            let b = app.root.bounds, a = app.penArea
+            XCTAssertEqual(b.size, size)
+            XCTAssertTrue(b.contains(a))
+            XCTAssertTrue(abs(a.width - b.width) < 0.01 || abs(a.height - b.height) < 0.01)  // as big as fits
+            let steps = (0...20).map { app.penPoint(CGPoint(x: Double($0) / 20, y: Double($0) / 20)) }
+            for (p, q) in zip(steps, steps.dropFirst()) {  // no dead strip: every part of the tablet moves the pen, evenly
+                XCTAssertEqual(q.x - p.x, a.width / 20, accuracy: 1.01)
+                XCTAssertEqual(p.y - q.y, a.height / 20, accuracy: 1.01)
+            }
+            XCTAssertEqual(a.width / 160, a.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
         }
     }
 
@@ -202,7 +206,7 @@ final class DoodleTests: XCTestCase {
     func testPenPressesTheToolbar() {
         _ = NSApplication.shared
         XCTAssertEqual(app.state.ink, .black)
-        let eraser = CGPoint(x: 0.5 + 72 / (760 * 1.6), y: 0.5 + (380 - 46) / 760.0)  // the sixth button, in a 1120 by 760 window
+        let eraser = CGPoint(x: 0.5 + 72 / 1120.0, y: 0.5 + (380 - 46) / 700.0)  // the sixth button, in a 1120 by 760 window
         app.window.alphaValue = 0  // SwiftUI takes no presses in a window that was never on screen
         app.window.ignoresMouseEvents = true
         app.window.orderBack(nil)
