@@ -472,6 +472,32 @@ final class DoodleTests: XCTestCase {
         settle()
     }
 
+    /// U gives text of any font and size one look, clear of the arrow beside it, and takes a slip of the pen off it. One undo brings it back.
+    func testTextGetsOneLook() throws {
+        size(1120, 760)
+        let text = { (words: String, x: Double, y: Double, size: Double, font: Int) -> [String: Any] in
+            ["type": "text", "id": words, "text": words, "originalText": words, "x": x, "y": y, "width": size * 0.5 * Double(words.count), "height": size * 1.25, "fontSize": size, "fontFamily": font, "lineHeight": 1.25, "strokeColor": "#1e1e1e"]
+        }
+        let elements = [text("Slop", 380, 300, 44, 5), text("non-slop", 700, 310, 20, 6), text("b2b ai saas", 400, 400, 11, 8), text("makes u go", 505, 200, 11, 6), text("i.e. goose", 520, 216, 11, 6),
+                        ["type": "arrow", "id": "a", "x": 500, "y": 500, "width": 0, "height": 400, "points": [[0, 0], [0, -400]]],
+                        ["type": "freedraw", "id": "slip", "x": 522, "y": 206, "width": 1, "height": 3, "points": [[0, 0], [1, 1], [1, 3]]]] as [[String: Any]]
+        open(String(decoding: try JSONSerialization.data(withJSONObject: ["elements": elements]), as: UTF8.self))
+        XCTAssertEqual(js("return document.fonts.check('20px Nunito', 'non-slop')") as? Bool, true, "its font is there when it is drawn")
+        let look = "return excalidraw.getSceneElements().map(e => [e.type, e.x, e.y, e.width, e.fontSize, e.fontFamily].join()).join(' ')"
+        let before = js(look) as? String
+        try picture("look-before")
+        tidy()
+        try picture("look-after")
+        let texts = js("return excalidraw.getSceneElements().filter(e => e.type === 'text').map(e => [e.fontSize, e.fontFamily, e.x, e.x + e.width])") as? [[Double]] ?? []
+        XCTAssertEqual(texts.count, 5)
+        XCTAssertEqual(Set(texts.map { $0[0] }).count, 1, "one size")
+        XCTAssertEqual(Set(texts.map { $0[1] }), [6], "one font")
+        XCTAssertTrue(texts.allSatisfy { $0[3] < 500 || $0[2] > 500 }, "none crosses the arrow")
+        XCTAssertEqual(js("return excalidraw.getSceneElements().filter(e => e.type === 'freedraw').length") as? Int, 0, "the slip is gone")
+        js("doodle.undo()"); settle()
+        XCTAssertEqual(js(look) as? String, before, "one undo")
+    }
+
     /// Slanted, climbing words become text in the same colour and place, and one undo brings the ink back.
     func testHandwritingIsTyped() throws {
         size(1120, 760)

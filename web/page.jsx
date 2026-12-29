@@ -5,6 +5,7 @@ import {
   getSceneVersion, newElementWith, restoreElements, useHandleLibrary,
 } from '@excalidraw/excalidraw'
 import pen from './letters/EMSDelight.svg'
+import { dense, oneSize, places } from './even.js'
 import { straighten } from './straighten.js'
 import { letters, type } from './type.js'
 import '@excalidraw/excalidraw/index.css'
@@ -53,10 +54,11 @@ let path = null, saved = '', seen = '', timer = 0, saving = Promise.resolve()
 const version = () => `${getSceneVersion(all())} ${paper()}`
 
 async function open(to, text) {
-  await flush()
-  path = tidying = null
   const data = JSON.parse(text || '[]'), old = Array.isArray(data)
   const elements = old ? data.filter(s => s.points.length > 2).map(fromStroke) : restoreElements(data.elements, null, { repairBindings: true })
+  await fontsFor(elements)
+  await flush()
+  path = tidying = null
   if (data.files) api.addFiles(Object.values(data.files))
   const { width, height } = state(), view = { scrollX: 0, scrollY: 0, zoom: { value: 1 } }
   if (elements.length) {  // under the toolbar, or in the middle when it is too tall for that
@@ -74,6 +76,10 @@ async function open(to, text) {
   if (phone.on) sendScene()
   return elements.length
 }
+
+/// Text drawn before its font is there keeps the wrong one, so the fonts come first.
+const fontsFor = elements => Promise.all(elements.filter(e => e.type === 'text').map(e =>
+  document.fonts.load(`20px "${Object.keys(FONT_FAMILY).find(name => FONT_FAMILY[name] === e.fontFamily)}"`, e.text).catch(() => {})))
 
 function save() {
   clearTimeout(timer)
@@ -218,11 +224,12 @@ const ask = (t, m) => new Promise(done => {
 let font = null, tidying = null  // tidying: puts the ink back as it was, while it is being read
 
 /// The selected handwriting, or all of it, straightened and then typed: each line that can be read becomes text, where it was
-/// and in its colour. Drawings, formulas and characters stay ink. One undo brings it all back.
+/// and in its colour, and all text gets one font and size. Drawings, formulas and characters stay ink. One undo brings it all back.
 async function tidy() {
   if (tidying) return
-  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked)
-  const some = ink.some(e => chosen[e.id]) ? ink.filter(e => chosen[e.id]) : ink
+  const chosen = state().selectedElementIds, free = all().filter(e => ['freedraw', 'text'].includes(e.type) && !e.isDeleted && !e.locked)
+  const picked = free.some(e => chosen[e.id]) ? free.filter(e => chosen[e.id]) : free
+  const some = picked.filter(e => e.type === 'freedraw'), typedOnes = new Set(picked.filter(e => e.type === 'text').map(e => e.id))
   const strokes = some.map(e => {
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2, cos = Math.cos(e.angle), sin = Math.sin(e.angle)
     return { id: e.id, points: e.points.map(([x, y]) => {
@@ -231,7 +238,8 @@ async function tidy() {
     }) }
   })
   const moved = straighten(strokes)
-  if (!moved.size) return api.setToast({ message: 'No handwriting to type here', duration: 3000 })
+  moved.lines ??= []
+  if (!moved.size && !typedOnes.size) return api.setToast({ message: 'No handwriting to type here', duration: 3000 })
   const before = all()
   scene(before.map(e => {
     const to = moved.get(e.id)
@@ -250,7 +258,7 @@ async function tidy() {
   const inLine = new Set(moved.lines.flatMap(l => l.ids)), alone = [...placed.values()].filter(s => !inLine.has(s.id))
   const readings = lines.length ? await ask('read', { lines: lines.map(l => l.strokes.map(s => s.points)) }) : []
   const texts = await type(lines, readings, alone, font ??= letters(pen), asks => ask('choose', { asks }))
-  await document.fonts.load('20px Nunito').catch(() => {})  // its widths are measured next
+  await fontsFor([...texts, ...all()].filter(t => t.text).map(t => ({ type: 'text', text: t.text, fontFamily: FONT_FAMILY.Nunito })))  // its widths are measured next
   if (tidying !== mine || path !== at) return
   tidying = null
   const gone = new Set(), made = []
@@ -258,15 +266,32 @@ async function tidy() {
     t.ids.forEach(id => gone.add(id))
     made.push(typed(t, now.get(t.ids[0])))
   }
-  const done = [...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), ...made]
+  const done = oneLook([...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), ...made], new Set([...typedOnes, ...made.map(e => e.id)]), new Set(some.map(e => e.id)))
   // Back and done again in one go, so one undo brings all of it back.
   back()
   const last = new Map(all().map(e => [e.id, e.version]))
   scene(done.map(e => last.has(e.id) && last.get(e.id) >= e.version && moved.has(e.id) ? newElementWith(e, { version: last.get(e.id) + 1 }) : e), Capture.IMMEDIATELY)
 }
+const nunito = (text, fontSize) => convertToExcalidrawElements([{ type: 'text', text, x: 0, y: 0, fontSize, fontFamily: FONT_FAMILY.Nunito }])[0]
+/// The page with the text of these ids in one font and size, and without the pen's slips on top of it.
+function oneLook(page, ids, strokes) {
+  const live = page.filter(e => !e.isDeleted), texts = live.filter(e => ids.has(e.id)), rest = live.filter(e => e.type === 'text' && !ids.has(e.id))
+  if (!texts.length) return page
+  const old = texts.filter(e => all().some(o => o.id === e.id)), size = oneSize(texts.map(e => e.fontSize), (rest.length ? rest : old).map(e => e.fontSize))
+  const on = (e, t) => e.x > t.x && e.y > t.y && e.x + e.width < t.x + t.width && e.y + e.height < t.y + t.height && Math.max(e.width, e.height) < 0.45 * t.fontSize
+  const slips = new Set(live.filter(e => strokes.has(e.id) && texts.some(t => on(e, t))).map(e => e.id))
+  const drawn = live.filter(e => e.points && !slips.has(e.id)).map(e => dense(e.points.map(([x, y]) => [e.x + x, e.y + y])))
+  const looks = new Map(texts.map(e => { const { fontFamily, fontSize, lineHeight, width, height } = nunito(e.text, size); return [e.id, { fontFamily, fontSize, lineHeight, width, height }] }))
+  const loose = texts.filter(e => !e.containerId)
+  places(loose.map(e => ({ x: e.x, y: e.y, width: e.width, height: e.height, was: e.fontSize, wide: looks.get(e.id).width, tall: looks.get(e.id).height })), size, drawn)
+    .forEach((at, i) => Object.assign(looks.get(loose[i].id), at))
+  // A label in a shape or on an arrow stays in its middle.
+  for (const e of texts) if (e.containerId) { const look = looks.get(e.id); look.x = e.x + (e.width - look.width) / 2; look.y = e.y + (e.height - look.height) / 2 }
+  return page.map(e => slips.has(e.id) ? newElementWith(e, { isDeleted: true }) : looks.has(e.id) ? newElementWith(e, looks.get(e.id)) : e)
+}
 /// Text with its small letters as high as the written ones and on the same line, and smaller where it would run on much further.
 function typed({ text, x, base, size, width, color }, like) {
-  const at = fontSize => convertToExcalidrawElements([{ type: 'text', text, x, y: base - 0.954 * fontSize, fontSize, fontFamily: FONT_FAMILY.Nunito, strokeColor: color, opacity: like.opacity }])[0]
+  const at = fontSize => ({ ...nunito(text, fontSize), x, y: base - 0.954 * fontSize, strokeColor: color, opacity: like.opacity })
   const full = Math.max(8, Math.round(size / 0.484)), first = at(full)
   return first.width > 1.05 * width ? at(Math.max(8, Math.floor(full * Math.max(0.55, 1.05 * width / first.width)))) : first
 }

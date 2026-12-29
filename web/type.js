@@ -3,7 +3,6 @@
 // a font made for pen plotters.
 
 const sum = (list, f) => list.reduce((n, x) => n + f(x), 0)
-const median = list => [...list].sort((a, b) => a - b)[list.length >> 1] ?? 0
 const span = points => { let l = Infinity, r = -Infinity; for (const [x] of points) { l = Math.min(l, x); r = Math.max(r, x) } return { l, r, x: (l + r) / 2 } }
 
 /// The font's letters: how wide, and their lines, with the baseline at 0 and small letters 1 high.
@@ -94,7 +93,7 @@ export async function type(page, readings, alone, font, choose = async () => [])
   asks.forEach(({ options }, i) => { const w = options.find(w => w.text === answers[i]); if (w && options.every(o => w.far < o.far + 0.03)) { w.own += 0.5; w.share += 0.5 } })  // and it looks right too
   const runs = lines.flatMap(set)
   signs(runs, [...lines.flatMap(l => l.marks.filter(m => !l.used.has(m.id))), ...[...few, ...alone].map(mark)])
-  return even(runs.map(typed))
+  return runs.map(typed)
 }
 
 const mark = s => ({ ...s, ...span(s.points), t: Math.min(...s.points.map(p => p[1])), b: Math.max(...s.points.map(p => p[1])) })
@@ -258,23 +257,3 @@ function signs(runs, marks) {
 
 /// A run as it is typed: the height of its letters and how wide the ink was.
 const typed = ({ words, ids, l, r, base, size, color }) => ({ text: words.map(w => w.text).join(' '), x: l, base, size, width: r - l, color, ids })
-
-/// Lines of nearly one size get one size.
-function even(texts) {
-  let group = []
-  const close = () => { const size = median(group.map(t => t.size)); for (const t of group) t.size = size; group = [] }
-  for (const t of [...texts].sort((a, b) => a.size - b.size)) {
-    if (group.length && t.size > 1.35 * group[0].size) close()
-    group.push(t)
-  }
-  close()
-  // Lines right under each other keep room for their tails and tops.
-  const down = [...texts].sort((a, b) => a.base - b.base)
-  down.forEach((t, i) => {
-    for (const o of down.slice(0, i)) {
-      const need = 2.5 * Math.max(t.size, o.size), off = t.base - o.base
-      if (Math.min(t.x + t.width, o.x + o.width) > Math.max(t.x, o.x) && off > 0.8 * t.size && off < need) t.base = o.base + need
-    }
-  })
-  return texts
-}
