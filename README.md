@@ -10,7 +10,7 @@ Pen lines are one width however hard you press. The properties panel can turn pr
 
 ## Draw with
 
-- **Pen tablet**: a Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P. In a tall window it covers the top part, where the tools are.
+- **Pen tablet**: a Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P. In a tall window it covers the middle, as wide as the window; the tools above it take a key, the mouse or the trackpad.
   - A button on the pen's side switches to the eraser, and back to your last tool and colour.
 - **Trackpad** (⇧T): the whole trackpad becomes the page and one finger is the pointer, for any tool. Two fingers scroll and zoom. Esc gives the pointer back.
 - **Phone**: press the phone button and scan the code. It opens in the phone's browser, so there is nothing to install. Both need to be on the same Wi-Fi. The phone has the pen and the eraser, and shows the rest.

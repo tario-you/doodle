@@ -309,11 +309,11 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private enum PenTarget { case page, control(NSWindow) }
 
-    /// The part of the page the tablet covers, in the page's view: the largest area of the tablet's shape that fits, from the
-    /// top, where the tools are. So all of the tablet draws, circles stay round and the pen reaches every tool.
+    /// The part of the page the tablet covers, in the page's view: the largest area of the tablet's shape that fits, in the
+    /// middle. So all of the tablet draws and circles stay round.
     var penArea: CGRect {
-        let b = page.bounds, w = min(b.width, b.height * pen.aspect)
-        return CGRect(x: b.midX - w / 2, y: 0, width: w, height: w / pen.aspect)
+        let b = page.bounds, w = min(b.width, b.height * pen.aspect), h = w / pen.aspect
+        return CGRect(x: b.midX - w / 2, y: b.midY - h / 2, width: w, height: h)
     }
 
     /// Where a spot on the tablet lands in the page's view. The last point stays inside, where clicks still count.
