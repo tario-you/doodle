@@ -1,16 +1,11 @@
-// swift-tools-version: 6.0
-
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
-    name: "Napkin",
-    platforms: [
-        .macOS(.v13)
-    ],
-    products: [
-        .executable(name: "Napkin", targets: ["Napkin"])
-    ],
+    name: "Doodle",
+    platforms: [.macOS(.v26)],
     targets: [
-        .executableTarget(name: "Napkin")
+        .executableTarget(name: "Doodle", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .testTarget(name: "DoodleTests", dependencies: ["Doodle"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )
