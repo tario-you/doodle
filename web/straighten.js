@@ -24,12 +24,34 @@ const around = parts => bounds(parts.flatMap(p => [[p.box.l, p.box.t], [p.box.r,
 const gap = (a, b) => Math.max(a.l, b.l) - Math.min(a.r, b.r)  // below 0 when one is over the other
 
 const size = part => Math.max(part.box.h, part.box.w * 0.6)
-const turn = (letter, f) => { for (const m of letter.marks) { m.points = f(m.points); m.box = bounds(m.points) } letter.box = around(letter.marks) }
+const turn = (letter, f) => { for (const m of letter.marks) { m.points = f(m.points); m.box = bounds(m.points) } letter.box = around(letter.marks); letter.done?.push(f) }
+
+const length = points => points.reduce((n, p, i) => i ? n + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) : 0, 0)
+
+/// Marks each stroke with the size of the strokes written around it, and whether they are parts of characters, as in Chinese:
+/// mostly straight, and stepping back as often as on. In Latin letters and formulas both are rare.
+function look(marks) {
+  const straight = marks.map(({ points: p }) => length(p) < 1.15 * Math.hypot(p.at(-1)[0] - p[0][0], p.at(-1)[1] - p[0][1]))
+  marks.forEach((m, i) => {
+    const from = Math.max(0, Math.min(i - 12, marks.length - 24)), near = marks.slice(from, from + 24), H = median(near.map(size))
+    const back = near.filter((n, j) => j && n.box.x - near[j - 1].box.x < 0.25 * H).length / Math.max(1, near.length - 1)
+    m.around = H
+    m.part = near.length > 5 && back + straight.slice(from, from + 24).filter(Boolean).length / near.length > 0.7
+  })
+}
 
 /// Marks that make one letter or sign: written close in time, and touching, or over each other like the parts of ! and =.
 function letters(marks) {
   const parent = marks.map((_, i) => i), top = i => parent[i] === i ? i : (parent[i] = top(parent[i]))
   const few = marks.map(m => m.points.filter((_, i) => i % Math.ceil(m.points.length / 24) === 0 || i === m.points.length - 1))
+  // Parts of characters go by nearness, and what is written over each other stays so: a character never comes apart.
+  for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
+    const a = marks[i], b = marks[j], room = j < i + 9 ? 0.5 * Math.min(Math.max(a.around, size(a)), Math.max(b.around, size(b))) : 0
+    if (!a.part || !b.part || gap(a.box, b.box) >= room) continue
+    // A flat bar and what is right above or under it may be further apart, as in 云.
+    const wide = Math.min(a.box.w, b.box.w), bar = Math.min(a.box.h / a.box.w, b.box.h / b.box.w) < 0.25 && -gap(a.box, b.box) > 0.4 * wide
+    if (Math.max(a.box.t, b.box.t) - Math.min(a.box.b, b.box.b) < (bar && j < i + 6 ? Math.max(room, 0.9 * wide) : room)) parent[top(j)] = top(i)
+  }
   for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < Math.min(i + 7, marks.length); j++) {
     const a = marks[i].box, b = marks[j].box, small = Math.min(size(marks[i]), size(marks[j])), large = Math.max(size(marks[i]), size(marks[j]))
     if (Math.max(gap(a, b), Math.max(a.t, b.t) - Math.min(a.b, b.b)) > 0.5 * large) continue
@@ -86,7 +108,8 @@ function lines(all) {
   const runs = []
   let order = 0
   for (const letter of all) {
-    const run = runs.at(-1), last = run?.at(-1), H = run && Math.max(tall(run.slice(-5)), 0.7 * size(letter))
+    // The last letter, not a dot put on it.
+    const run = runs.at(-1), last = run && (run.slice(-4).findLast(l => size(l) > 0.4 * tall(run.slice(-5))) ?? run.at(-1)), H = run && Math.max(tall(run.slice(-5)), 0.7 * size(letter))
     const apart = run && gap(letter.box, last.box), on = run && letter.box.x > last.box.x - 1.5 * H
     const level = run && Math.min(letter.box.b, last.box.b) - Math.max(letter.box.t, last.box.t) > 0.3 * Math.min(letter.box.h, last.box.h)
     // The next letter of a word is beside the last one, however steep the line.
@@ -104,6 +127,9 @@ function lines(all) {
       const next = runs[i].to + 1 === runs[j].from && around(runs[j]).x > around(runs[i]).r - H, far = off(a, b)
       if (tall(b) > 2.5 * tall(a) || !next && b.length > 2 && tall(a) > 2.5 * tall(b)) continue  // an arrow beside a word
       if (apart > (next ? 4 : 2.2) * H || far > (next ? 1 : b.length < 3 && apart < 0.8 * H ? 0.9 : 0.6) * H) continue
+      // Letters over letters are two lines, however near they are.
+      const full = l => size(l) > 0.4 * H
+      if (b.filter(full).filter(m => a.some(n => full(n) && -gap(m.box, n.box) > 0.5 * Math.min(m.box.w, n.box.w))).length > 1) continue
       const cost = (far + apart * 0.3) / H * (next ? 0.4 : 1)
       if (!best || cost < best.cost) best = { cost, i, j }
     }
@@ -143,9 +169,10 @@ function feet(line, H) {
 /// How far from upright the upright strokes lean, as x over y.
 function lean(marks, near = 0, reach = 0.9) {
   const parts = []
-  for (const { points } of marks) for (let i = 3; i < points.length; i += 3) {
+  // In characters 丿 and 乀 lean by design, so only strokes near upright tell.
+  for (const { points, part } of marks) for (let i = 3; i < points.length; i += 3) {
     const dx = points[i][0] - points[i - 3][0], dy = points[i][1] - points[i - 3][1], long = Math.hypot(dx, dy)
-    if (Math.abs(dy) > 0.5 && Math.abs(dx / dy - near) < reach) parts.push([dx / dy, long])
+    if (Math.abs(dy) > 0.5 && Math.abs(dx / dy - near) < reach && !(part && Math.abs(dx / dy) > 0.35)) parts.push([dx / dy, long])
   }
   return { lean: weighted(parts), ink: sum(parts, p => p[1]) }
 }
@@ -155,17 +182,19 @@ export function straighten(strokes) {
   const drawn = strokes.map(s => ({ id: s.id, points: s.points, box: bounds(s.points) }))
   if (!drawn.length) return new Map()
   // Underlines, boxes and long arrows are drawings: far larger than the writing, or long and straight. They stay.
+  look(drawn)
   const common = tall(drawn), across = m => Math.hypot(m.box.w, m.box.h)
-  const long = m => m.points.reduce((n, p, i) => i ? n + Math.hypot(p[0] - m.points[i - 1][0], p[1] - m.points[i - 1][1]) : 0, 0)
-  const all = letters(drawn.filter(m => size(m) < 6 * common && (across(m) < 4 * common || long(m) > 1.5 * across(m))))
-  const usual = skew(all)
+  const all = letters(drawn.filter(m => m.part || size(m) < 6 * common && (across(m) < 4 * common || length(m.points) > 1.5 * across(m))))
+  // Characters are few and large, too few to tell a page's angle from; each of their lines still tells its own.
+  const usual = 2 * drawn.filter(m => m.part).length > drawn.length ? 0 : skew(all)
   for (const l of all) turn(l, p => turned(p, usual))
 
-  const rows = []
+  const rows = [], alone = []
+  for (const l of all) { l.from = [l.box.x, l.box.y]; l.was = l.box; l.done = [] }
   for (const line of lines(all)) {
     const H = median(line.map(size)), usualH = tall(all)  // small letters stand on the line as much as tall ones
     // One or two tall signs on their own are an arrow or a drawing, and dots alone are nothing to set.
-    if (line.length < 3 && (sum(line, l => l.marks.length) < 3 && around(line).h > 2 * usualH || H < 0.3 * usualH) || H < 2) continue
+    if (line.length < 3 && (sum(line, l => l.marks.length) < 3 && around(line).h > 2 * usualH || H < 0.3 * usualH) || H < 2) { alone.push({ marks: line.flatMap(l => l.marks), box: around(line) }); continue }
     rows.push({ line, H })
   }
   for (const row of rows) {
@@ -193,7 +222,7 @@ export function straighten(strokes) {
   // Back to the page: lines that stand under each other turn together, so they keep their order and their places.
   const blocks = []
   for (const row of [...rows].sort((a, b) => a.box.t - b.box.t)) {
-    const near = blocks.filter(block => block.some(r => -gap(r.box, row.box) > 0.3 * Math.min(r.box.w, row.box.w) && row.box.t - r.box.b < 1.3 * Math.max(r.H, row.H)))
+    const near = blocks.filter(block => block.some(r => -gap(r.box, row.box) > Math.min(0.3 * Math.min(r.box.w, row.box.w), 2 * Math.max(r.H, row.H)) && row.box.t - r.box.b < 1.3 * Math.max(r.H, row.H)))
     for (const block of near) blocks.splice(blocks.indexOf(block), 1)
     blocks.push([...near.flat(), row])
   }
@@ -218,5 +247,32 @@ export function straighten(strokes) {
   }
   const out = new Map()
   for (const row of rows) for (const m of marks(row)) out.set(m.id, m.points.map(([x, y]) => [x + row.go[0], y + row.go[1]]))
+  // A dot, a quote or an arrow on its own goes along with the letter it is nearest to.
+  const set = rows.flatMap(row => row.line.map(l => ({ l, row })))
+  for (const sign of alone) {
+    const away = ({ l }) => Math.hypot(Math.max(0, gap(l.was, sign.box)), Math.max(0, Math.max(l.was.t, sign.box.t) - Math.min(l.was.b, sign.box.b)))
+    const near = set.reduce((a, b) => a && away(a) <= away(b) ? a : b, null)
+    if (!near || away(near) > 2 * near.row.H) continue
+    const on = near.row.go
+    if (size(sign) < near.row.H) {  // a small one turns with its line
+      for (const m of sign.marks) out.set(m.id, near.l.done.reduce((p, f) => f(p), m.points).map(([x, y]) => [x + on[0], y + on[1]]))
+      continue
+    }
+    // An arrow may point from one line to another: it goes where it has the most room, along with one or between two.
+    const back = sign.marks.map(m => turned(m.points, -usual)), dots = back.flat().filter((_, i, all) => i % Math.ceil(all.length / 40) === 0)
+    const by = new Map()
+    for (const at of [...set].sort((a, b) => away(a) - away(b))) if (away(at) <= 2 * at.row.H && !by.has(at.row)) {
+      const [x, y] = turned([at.l.from], -usual)[0]
+      by.set(at.row, [at.l.box.x + at.row.go[0] - x, at.l.box.y + at.row.go[1] - y])
+    }
+    const [one, two = [0, 0]] = [...by.values()]
+    let best = null
+    for (const go of [...by.values(), [0, 0], ...[0.25, 0.5, 0.75].map(t => [one[0] + (two[0] - one[0]) * t, one[1] + (two[1] - one[1]) * t])]) {
+      const room = Math.min(...set.map(({ l: { box }, row }) => Math.min(...dots.map(([x, y]) => Math.hypot(
+        Math.max(0, box.l + row.go[0] - x - go[0], x + go[0] - box.r - row.go[0]), Math.max(0, box.t + row.go[1] - y - go[1], y + go[1] - box.b - row.go[1]))))))
+      if (!best || room > best.room + 1) best = { room, go }
+    }
+    sign.marks.forEach((m, i) => out.set(m.id, back[i].map(([x, y]) => [x + best.go[0], y + best.go[1]])))
+  }
   return out
 }
