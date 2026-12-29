@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  CaptureUpdateAction as Capture, CommandPalette, Excalidraw, MainMenu, applyDarkModeFilter, exportScene, getCommonBounds,
+  CaptureUpdateAction as Capture, CommandPalette, Excalidraw, FONT_FAMILY, MainMenu, applyDarkModeFilter, convertToExcalidrawElements, exportScene, getCommonBounds,
   getSceneVersion, newElementWith, restoreElements, useHandleLibrary,
 } from '@excalidraw/excalidraw'
-import { letters, neat } from './neat.js'
 import pen from './letters/EMSDelight.svg'
 import { straighten } from './straighten.js'
+import { letters, type } from './type.js'
 import '@excalidraw/excalidraw/index.css'
 import './doodle.css'
 
@@ -182,7 +182,8 @@ function zoomBy(kind, by, x, y) {
   else zoom.frame = requestAnimationFrame(glide)
 }
 function glide(time) {
-  const now = state(), part = zoom.slow ? 1 - Math.exp(-Math.max(1, Math.min(50, time - zoom.time)) / zoom.slow) : 1
+  // A frame that comes late goes no further than two would have, so a busy Mac makes no leap.
+  const now = state(), part = zoom.slow ? 1 - Math.exp(-Math.max(1, Math.min(17, time - zoom.time)) / zoom.slow) : 1
   const by = Math.abs(zoom.left) < 0.002 ? zoom.left : zoom.left * part
   const old = now.zoom.value, value = Math.max(0.1, Math.min(30, old * Math.exp(by)))
   const x = zoom.at[0] - now.offsetLeft, y = zoom.at[1] - now.offsetTop
@@ -216,20 +217,21 @@ const ask = (t, m) => new Promise(done => {
 })
 let font = null, tidying = null  // tidying: puts the ink back as it was, while it is being read
 
-/// The selected handwriting, or all of it: level, upright and on its lines, and then each word that can be read for sure in
-/// clean letters. One undo brings it all back.
+/// The selected handwriting, or all of it, straightened and then typed: each line that can be read becomes text, where it was
+/// and in its colour. Drawings, formulas and characters stay ink. One undo brings it all back.
 async function tidy() {
   if (tidying) return
-  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked && !e.customData?.neat)
+  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked)
   const some = ink.some(e => chosen[e.id]) ? ink.filter(e => chosen[e.id]) : ink
-  const moved = straighten(some.map(e => {
+  const strokes = some.map(e => {
     const cx = e.x + e.width / 2, cy = e.y + e.height / 2, cos = Math.cos(e.angle), sin = Math.sin(e.angle)
     return { id: e.id, points: e.points.map(([x, y]) => {
       const dx = e.x + x - cx, dy = e.y + y - cy
       return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
     }) }
-  }))
-  if (!moved.size) return api.setToast({ message: 'No handwriting to tidy here', duration: 3000 })
+  })
+  const moved = straighten(strokes)
+  if (!moved.size) return api.setToast({ message: 'No handwriting to type here', duration: 3000 })
   const before = all()
   scene(before.map(e => {
     const to = moved.get(e.id)
@@ -243,28 +245,31 @@ async function tidy() {
   const back = () => scene(all().map(e => moved.has(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e), Capture.NEVER)
   const mine = tidying = () => { tidying = null; back() }
 
-  const lines = moved.lines.filter(l => !l.characters).map(l => ({ ...l, strokes: l.ids.map(id => ({ id, points: moved.get(id) })) }))
+  const placed = new Map(strokes.map(s => [s.id, { id: s.id, points: moved.get(s.id) ?? s.points, color: was.get(s.id).strokeColor }]))
+  const lines = moved.lines.filter(l => !l.characters).map(l => ({ ...l, strokes: l.ids.map(id => placed.get(id)) }))
+  const inLine = new Set(moved.lines.flatMap(l => l.ids)), alone = [...placed.values()].filter(s => !inLine.has(s.id))
   const readings = lines.length ? await ask('read', { lines: lines.map(l => l.strokes.map(s => s.points)) }) : []
-  const { words, moves } = await neat(lines, readings, font ??= letters(pen), asks => ask('choose', { asks }))
+  const texts = await type(lines, readings, alone, font ??= letters(pen), asks => ask('choose', { asks }))
+  await document.fonts.load('20px Nunito').catch(() => {})  // its widths are measured next
   if (tidying !== mine || path !== at) return
   tidying = null
   const gone = new Set(), made = []
-  for (const { ids, lines } of words) if (ids.every(same)) {
-    const like = now.get(ids[0])
-    ids.forEach(id => gone.add(id))
-    for (const line of lines) {
-      const { x, y, points, width, height, id, index, seed } = inkOf(line)
-      made.push({ ...like, x, y, points, width, height, id, index, seed, customData: { ...like.customData, neat: true } })
-    }
+  for (const t of texts) if (t.ids.every(same)) {
+    t.ids.forEach(id => gone.add(id))
+    made.push(typed(t, now.get(t.ids[0])))
   }
-  const done = [...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true })
-    : moves.has(e.id) && same(e.id) ? newElementWith(e, { x: e.x + moves.get(e.id) }) : e), ...made]
+  const done = [...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), ...made]
   // Back and done again in one go, so one undo brings all of it back.
   back()
   const last = new Map(all().map(e => [e.id, e.version]))
   scene(done.map(e => last.has(e.id) && last.get(e.id) >= e.version && moved.has(e.id) ? newElementWith(e, { version: last.get(e.id) + 1 }) : e), Capture.IMMEDIATELY)
 }
-const inkOf = line => ink(line.flatMap(([x, y]) => [x, y, 0.5]), PENS.black, WIDTHS.medium)
+/// Text with its small letters as high as the written ones and on the same line, and smaller where it would run on much further.
+function typed({ text, x, base, size, width, color }, like) {
+  const at = fontSize => convertToExcalidrawElements([{ type: 'text', text, x, y: base - 0.954 * fontSize, fontSize, fontFamily: FONT_FAMILY.Nunito, strokeColor: color, opacity: like.opacity }])[0]
+  const full = Math.max(8, Math.round(size / 0.484)), first = at(full)
+  return first.width > 1.05 * width ? at(Math.max(8, Math.floor(full * Math.max(0.55, 1.05 * width / first.width)))) : first
+}
 const undo = () => tidying ? tidying() : press('z', 'KeyZ'), redo = () => press('z', 'KeyZ', { shiftKey: true })
 const clear = () => scene(all().map(e => e.isDeleted ? e : newElementWith(e, { isDeleted: true })), Capture.IMMEDIATELY)
 const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { name: 'imageExport' } })

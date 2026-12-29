@@ -24,7 +24,7 @@ Each tool shows its key on its button.
 | 1 to 4 | Black, red, blue, green |
 | B, E | Pen, eraser |
 | V, R, D, O, A, L, T, F, H, K | Select, rectangle, diamond, ellipse, arrow, line, text, frame, hand, laser |
-| U | Tidy handwriting: the selection, or the whole page |
+| U | Turn handwriting into text: the selection, or the whole page |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘⌫ | Clear the page |
 | ⌘S | Export an image |
@@ -32,9 +32,7 @@ Each tool shows its key on its button.
 | ⌘N | Scratch page |
 | ? | All other keys |
 
-U straightens handwriting and writes each word it can read again in clean letters, in the same colour and place. The Mac does the reading, so nothing is sent anywhere. A word it is not sure of stays in your own hand, straightened; so do formulas, Chinese and anything not in English. It can still misread a word now and then: ⌘Z brings your writing back. Characters written over each other stay as they are, since it cannot tell which stroke belongs to which.
-
-The letters are [EMS Delight](https://gitlab.com/oskay/svg-fonts), a font for pen plotters under the SIL Open Font License.
+U finds the handwriting and types it: each line becomes text where it was, in the same colour and about the same size. The Mac does the reading, so nothing is sent anywhere. It types its best guess for every word, so messy ones can come out wrong: double-click a line to correct it, or press ⌘Z to have your writing back. Drawings stay, and so do formulas, Chinese and anything not in English, straightened.
 
 ## Install
 

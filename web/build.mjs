@@ -31,11 +31,11 @@ const changes = [
     ['checked:c===u,disabled:ut(t,u),title:Cu(u)', 'checked:c===u,disabled:ut(t,u),keyBindingLabel:ks(u)?.replace("Shift+","⇧"),title:Cu(u)'],
     // The tidying tool, after the eraser. See tidy in page.jsx.
     // In a narrow window it is the first to go to the menu.
-    ['u("eraser")&&Fe(_u,{...d}),', `u("eraser")&&Fe(_u,{...d}),u("straighten")&&Fe(re,{type:"button",icon:${tidy},keyBindingLabel:"U",title:"Tidy handwriting \u2014 U","aria-label":"Tidy handwriting","data-testid":"toolbar-straighten",onClick:()=>window.doodle.tidy()}),`],
+    ['u("eraser")&&Fe(_u,{...d}),', `u("eraser")&&Fe(_u,{...d}),u("straighten")&&Fe(re,{type:"button",icon:${tidy},keyBindingLabel:"U",title:"Turn handwriting into text \u2014 U","aria-label":"Turn handwriting into text","data-testid":"toolbar-straighten",onClick:()=>window.doodle.tidy()}),`],
     ['var fU={rectangle:4,', 'var fU={straighten:-1,rectangle:4,'],
     ['UIOptions:r,foldedTools:p})', 'UIOptions:r,foldedTools:p.filter(f=>f!=="straighten"),straighten:p.includes("straighten")})'],
     ['tUe=({app:t,activeTool:e,setAppState:o,UIOptions:r,foldedTools:n})', 'tUe=({app:t,activeTool:e,setAppState:o,UIOptions:r,foldedTools:n,straighten:st})'],
-    ['Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F', `st&&Fe(ae.Item,{onSelect:()=>window.doodle.tidy(),icon:${tidy},shortcut:"U","data-testid":"toolbar-straighten",children:"Tidy handwriting"}),Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F`],
+    ['Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F', `st&&Fe(ae.Item,{onSelect:()=>window.doodle.tidy(),icon:${tidy},shortcut:"U","data-testid":"toolbar-straighten",children:"Turn handwriting into text"}),Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F`],
   ]],
 ]
 const ours = {

@@ -12,7 +12,8 @@ enum Reader {
     /// What a word with a hyphen may start with when it is short, so that "nom-original" is none.
     private static let starts: Set<String> = ["non", "pre", "re", "co", "un", "de", "sub", "mid", "bi", "tri", "all", "one", "two", "six", "ten", "low", "big", "top", "old", "new", "off", "add", "end", "to", "by", "up", "in", "e", "x"]
 
-    /// For each line its readings, each a list of words: the text, from where to where it is, how sure, and whether it is a word.
+    /// For each line its readings, each a list of words: the text, from where to where it is, how sure, whether it is a word, and
+    /// if not, the words it may be a slip of.
     static func read(_ lines: [Line]) async -> [[[[String: Any]]]] {
         // A few lines to a picture: one request then reads them all.
         let sheets = stride(from: 0, to: lines.count, by: 10).map { Array($0..<min($0 + 10, lines.count)) }
@@ -43,7 +44,30 @@ enum Reader {
                 seen[text] = right
                 return right
             }
-            return found.map { $0.map { $0.map { ["text": $0.text, "from": $0.from, "to": $0.to, "sure": $0.sure, "word": isWord($0.text)] } } }
+            var slips: [String: [String]] = [:]
+            func guesses(_ text: String) -> [String] {
+                if let known = slips[text] { return known }
+                let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted), checker = NSSpellChecker.shared
+                var some: [String] = []
+                if bare.count > 2, bare.allSatisfy(\.isLetter), let at = text.range(of: bare) {
+                    let word = bare.dropFirst().contains(where: \.isUppercase) ? bare.lowercased() : bare
+                    some = (checker.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: "en", inSpellDocumentWithTag: 0) ?? [])
+                        .filter { !$0.contains(" ") && abs($0.count - bare.count) < 3 }.prefix(4).map { text.replacingCharacters(in: at, with: $0) }
+                }
+                slips[text] = some
+                return some
+            }
+            // A last l written apart, as in "nove l", is read as a word of its own. Both ways are told.
+            let whole = found.map { $0.map { line in
+                line + zip(line, line.dropFirst()).compactMap { a, b in
+                    ["1", "l", "I", "|"].contains(b.text) && b.from - a.to < 2 * (a.to - a.from) / Double(max(a.text.count, 1)) + (a.to - a.from) && isWord(a.text + "l")
+                        ? Word(text: a.text + "l", from: a.from, to: b.to, sure: a.sure * 2) : nil
+                }
+            } }
+            return whole.map { $0.map { $0.map { w in
+                let word = isWord(w.text)
+                return ["text": w.text, "from": w.from, "to": w.to, "sure": w.sure, "word": word, "slips": word ? [] : guesses(w.text)]
+            } } }
         }
     }
 
