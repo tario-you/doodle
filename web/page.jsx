@@ -266,7 +266,18 @@ async function tidy() {
     t.ids.forEach(id => gone.add(id))
     made.push(typed(t, now.get(t.ids[0])))
   }
-  const done = oneLook([...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), ...made], new Set([...typedOnes, ...made.map(e => e.id)]), new Set(some.map(e => e.id)))
+  // Ink left over is a drawing and keeps its shape, unless its line is writing that could not be typed: words or a formula,
+  // or a good number of characters, since a small sketch of short strokes looks like one.
+  const many = moved.lines.reduce((n, l) => n + (l.characters ? l.ids.length : 0), 0) >= 24
+  const writing = moved.lines.filter(l => {
+    const read = readings[lines.findIndex(o => o.ids === l.ids)] ?? []
+    if (l.ids.some(id => gone.has(id))) return false
+    return l.characters ? many : !read.length || read.some(line => line.some(w => /\p{L}{2}|[=→⇒]|\w\(/u.test(w.text)))
+  })
+  const level = new Set(writing.flatMap(l => l.ids))
+  const keeps = id => moved.has(id) && !gone.has(id) && !level.has(id) && (inLine.has(id) || !level.size)
+  const shaped = e => keeps(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e
+  const done = oneLook([...all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : shaped(e)), ...made], new Set([...typedOnes, ...made.map(e => e.id)]), new Set(some.map(e => e.id)))
   // Back and done again in one go, so one undo brings all of it back.
   back()
   const last = new Map(all().map(e => [e.id, e.version]))
