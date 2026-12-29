@@ -9,6 +9,9 @@ final class PhoneServer {
     private(set) var connected = false
     private(set) var failure: String?
 
+    /// Changes whenever the page does, so a phone holding an older page reloads itself.
+    lazy var version = String((template() ?? "").utf8.reduce(UInt64(5381)) { $0 &* 33 &+ UInt64($1) }, radix: 36)
+
     private var page: NWListener?
     private var socket: NWListener?
     private var phone: NWConnection?
@@ -90,14 +93,20 @@ final class PhoneServer {
         }
     }
 
-    private func html() -> Data? {
+    private func template() -> String? {
         func read(_ name: String) -> String? {
             try? String(contentsOf: Freehand.resources.appendingPathComponent(name), encoding: .utf8)
         }
-        guard let page = read("phone.html"), let script = read("freehand.js"), let port = socket?.port else { return nil }
-        return Data(page.replacingOccurrences(of: "/*FREEHAND*/", with: script)
-            .replacingOccurrences(of: "__PORT__", with: "\(port)")
-            .replacingOccurrences(of: "__KEY__", with: key).utf8)
+        guard let page = read("phone.html"), let script = read("freehand.js") else { return nil }
+        return page.replacingOccurrences(of: "/*FREEHAND*/", with: script)
+    }
+
+    private func html() -> Data? {
+        template().map {
+            Data($0.replacingOccurrences(of: "__PORT__", with: "\(port + 1)")
+                .replacingOccurrences(of: "__KEY__", with: key)
+                .replacingOccurrences(of: "__VERSION__", with: version).utf8)
+        }
     }
 
     // MARK: Socket

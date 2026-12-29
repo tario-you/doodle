@@ -85,6 +85,7 @@ function connect() {
   mine.onopen = () => { send({ key: '__KEY__', t: 'size', aspect: W / H }); };
   mine.onmessage = e => {
     scene = JSON.parse(e.data);
+    if (scene.version !== '__VERSION__') return location.reload();
     sent = [];
     const s = document.documentElement.style;
     s.setProperty('--paper', scene.colors.eraser);

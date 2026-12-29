@@ -81,6 +81,9 @@ final class DoodleTests: XCTestCase {
         bench.server = PhoneServer(port: 48621, key: "bench")
         bench.build()
         bench.root.layoutSubtreeIfNeeded()
+        if let saved = try? Data(contentsOf: URL(fileURLWithPath: out + ".json")) {
+            bench.canvas.load(try JSONDecoder().decode([Stroke].self, from: saved))
+        }
         bench.center()
         bench.server.start()
         let end = Date().addingTimeInterval(60)

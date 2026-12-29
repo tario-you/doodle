@@ -82,6 +82,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         center()
         window.makeFirstResponder(canvas)
         NSApp.activate()
+        if UserDefaults.standard.bool(forKey: "phoneUsed") { server.start() }  // a page left open on the phone reconnects
     }
 
     func build() {
@@ -215,7 +216,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     // MARK: Phone
 
     private func phoneChanged() {
-        if server.connected, !state.phone { state.showCode = false }
+        if server.connected, !state.phone {
+            state.showCode = false
+            if saves { UserDefaults.standard.set(true, forKey: "phoneUsed") }
+        }
         state.phone = server.connected
         state.url = server.url
         state.failure = server.failure
@@ -279,7 +283,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             return ["i": s.ink.rawValue, "w": s.width / f.width, "real": s.hasPressure, "p": p]
         }
         let colors = Dictionary(uniqueKeysWithValues: Ink.allCases.map { ($0.rawValue, String(format: "#%06x", $0.hex(dark: dark))) })
-        return ["strokes": strokes, "colors": colors, "dark": dark, "ink": state.ink.rawValue,
+        return ["version": server.version, "strokes": strokes, "colors": colors, "dark": dark, "ink": state.ink.rawValue,
                 "width": Ink.black.width / zoom / f.width, "eraserWidth": Ink.eraser.width / zoom / f.width]
     }
 
