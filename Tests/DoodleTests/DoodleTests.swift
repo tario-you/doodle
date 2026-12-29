@@ -472,8 +472,8 @@ final class DoodleTests: XCTestCase {
         settle()
     }
 
-    /// Slanted, climbing words become clean letters in the same colour and place. What is not a word stays, and one undo brings the ink back.
-    func testHandwritingIsWrittenAgain() throws {
+    /// Slanted, climbing words become text in the same colour and place, and one undo brings the ink back.
+    func testHandwritingIsTyped() throws {
         size(1120, 760)
         open()
         let letters = try String(contentsOf: Self.repo.appendingPathComponent("web/letters/EMSDelight.svg"), encoding: .utf8)
@@ -491,18 +491,19 @@ final class DoodleTests: XCTestCase {
             """)
         settle()
         let look = "return excalidraw.getSceneElements().map(e => [e.x, e.y, e.width, e.height].map(v => Math.round(v * 100) / 100).join()).join(' ')"
-        let count = "const e = excalidraw.getSceneElements(), n = e.filter(e => e.customData?.neat); return [e.length, n.length, n.filter(e => e.strokeColor === '#f0443a').length, Math.min(...n.map(e => e.x)), e.length - n.length]"
-        let before = js(look) as? String, all = try XCTUnwrap(js("return excalidraw.getSceneElements().length") as? Int)
-        try picture("neat-before")
+        let before = js(look) as? String
+        try picture("type-before")
         let start = Date()
         tidy()
-        let after = try XCTUnwrap(js(count) as? [Double])
-        print("NEAT strokes before", all, "after", after, "seconds", Date().timeIntervalSince(start))
-        try picture("neat-after")
-        XCTAssertGreaterThan(after[1], 25, "the words are written again")
-        XCTAssertGreaterThan(after[2], 10, "in their own colour")
-        XCTAssertEqual(after[3], 200, accuracy: 40, "where they were")
-        XCTAssertGreaterThan(after[4], 4, "what is no word stays as ink")
+        let texts = js("return excalidraw.getSceneElements().filter(e => e.type === 'text').map(e => [e.text, e.strokeColor, e.x, e.y + e.height / 2])") as? [[Any]] ?? []
+        print("TYPED", texts, "seconds", Date().timeIntervalSince(start))
+        try picture("type-after")
+        let words = texts.map { ($0[0] as? String ?? "").lowercased() }
+        XCTAssertEqual(words.filter { $0 == "everything original" || $0 == "makes people happy" }.count, 2, "each line is one text")
+        let red = texts.first { ($0[0] as? String)?.lowercased().contains("happy") == true }
+        XCTAssertEqual(red?[1] as? String, "#f0443a", "in its own colour")
+        XCTAssertEqual(red?[2] as? Double ?? 0, 205, accuracy: 25, "where it was")
+        XCTAssertEqual(red?[3] as? Double ?? 0, 385, accuracy: 45)
         js("doodle.undo()"); settle()
         XCTAssertEqual(js(look) as? String, before, "one undo brings the ink back")
         // Undo while it is still reading does too, and nothing comes after it.
@@ -540,8 +541,10 @@ final class DoodleTests: XCTestCase {
         XCTAssertLessThan((level.max() ?? 99) - (level.min() ?? 0), 15)
     }
 
-    /// Two lines written uphill and leaning come out level and upright, in their places; one undo brings them back.
+    /// Two lines written uphill and leaning come out level and upright, in their places; one undo brings them back. They are no words.
     func testHandwritingIsStraightened() throws {
+        let said = app.page.onMessage
+        app.page.onMessage = { [app] name, m in name == "read" ? app!.page.call("answer", m["id"] ?? "", [Any]()) : said(name, m) }
         size(900, 1099)
         open()
         // Words of l, o and n, 24 high, turned 14 degrees up and leaning 12 back; and an arrow on its own.
