@@ -9,6 +9,7 @@ A small native Mac drawing app. Draw with your trackpad, your phone, a mouse or 
   - A finger draws, like a pen. To find your place without looking down, hold **Hold to aim** with your thumb: the finger then only moves a dot on the Mac. Let go, and the next stroke starts at the dot.
   - Two fingers move and zoom the part of the page the phone shows.
 - **Mouse or pen tablet**: draw on the page. A tablet's pressure sets the line's width.
+  - A Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P.
 
 Four line widths, and a line keeps its width at any zoom. The eraser removes whole strokes. The page saves itself.
 

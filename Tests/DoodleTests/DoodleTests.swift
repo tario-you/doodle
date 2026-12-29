@@ -159,6 +159,64 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(s.points[3] - s.points[0], 40, accuracy: 0.5)
     }
 
+    /// Reports as the Huion H640P sends them: 32,000 by 20,000 across 160 by 100 mm.
+    private func pen(_ x: Double, _ y: Double, _ pressure: Int = 4000, switches: UInt8 = 0xC1) -> PenTablet.Report? {
+        let (x, y) = (Int(x * 32_000), Int(y * 20_000))
+        let words: [UInt8] = [x, y, pressure].flatMap { (v: Int) -> [UInt8] in [UInt8(v & 255), UInt8(v >> 8)] }
+        let b: [UInt8] = [10, switches] + words + [0, 0]
+        return b.withUnsafeBufferPointer { PenTablet.Report($0, max: CGSize(width: 32_000, height: 20_000)) }
+    }
+
+    func testTheTabletIsTheWindow() {
+        for size in [NSSize(width: 1120, height: 760), NSSize(width: 1500, height: 600), NSSize(width: 560, height: 900)] {
+            app.window.setContentSize(size)
+            app.root.layoutSubtreeIfNeeded()
+            let b = app.root.bounds
+            let a = app.penPoint(.zero), z = app.penPoint(CGPoint(x: 1, y: 1)), mid = app.penPoint(CGPoint(x: 0.5, y: 0.5))
+            XCTAssertEqual(a.x, b.minX, accuracy: 1); XCTAssertEqual(a.y, b.maxY, accuracy: 1)  // corner to corner
+            XCTAssertEqual(z.x, b.maxX, accuracy: 1); XCTAssertEqual(z.y, b.minY, accuracy: 1)
+            XCTAssertEqual(mid.x, b.midX, accuracy: 1); XCTAssertEqual(mid.y, b.midY, accuracy: 1)
+            let right = app.penPoint(CGPoint(x: 0.5 + 10.0 / 160, y: 0.5)), down = app.penPoint(CGPoint(x: 0.5, y: 0.5 + 10.0 / 100))
+            XCTAssertEqual(right.x - mid.x, mid.y - down.y, accuracy: 0.01)  // 10 mm is as long across as down
+        }
+    }
+
+    func testPenReportsDrawWithPressure() throws {
+        app.penSaid(pen(0.4, 0.5, 0, switches: 0xC0))  // hovering
+        app.penSaid(pen(0.4, 0.5, 1000))
+        app.penSaid(pen(0.6, 0.5, 8191))
+        app.penSaid(pen(0.6, 0.5, 0, switches: 0xC0))
+        app.penSaid(pen(0.9, 0.9, 0, switches: 0x80))  // out of range
+        XCTAssertEqual(app.canvas.strokes.count, 1)
+        let s = app.canvas.strokes[0], from = app.canvas.convert(app.penPoint(CGPoint(x: 0.4, y: 0.5)), from: app.root)
+        XCTAssertEqual(s.points.count, 6)
+        XCTAssertEqual(s.points[0], from.x, accuracy: 0.01)
+        XCTAssertEqual(s.points[1], from.y, accuracy: 0.01)
+        XCTAssertEqual(s.points[2], 1000.0 / 8191, accuracy: 0.001)
+        XCTAssertEqual(s.points[5], 1, accuracy: 0.001)
+        app.penSaid(pen(0.5, 0.5, switches: 0xC5))  // the eraser takes it
+        app.penSaid(nil)
+        XCTAssertTrue(app.canvas.strokes.isEmpty)
+    }
+
+    func testPenPressesTheToolbar() {
+        _ = NSApplication.shared
+        XCTAssertEqual(app.state.ink, .black)
+        let eraser = CGPoint(x: 0.5 + 72 / (760 * 1.6), y: 0.5 + (380 - 46) / 760.0)  // the sixth button, in a 1120 by 760 window
+        app.window.alphaValue = 0  // SwiftUI takes no presses in a window that was never on screen
+        app.window.ignoresMouseEvents = true
+        app.window.orderBack(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        app.penSaid(pen(eraser.x, eraser.y))
+        app.penSaid(pen(eraser.x, eraser.y, 0, switches: 0xC0))
+        let end = Date().addingTimeInterval(1)
+        while Date() < end, app.state.ink != .eraser {
+            if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+        }
+        XCTAssertEqual(app.state.ink, .eraser)
+        XCTAssertTrue(app.canvas.strokes.isEmpty)  // and leaves no ink under it
+    }
+
     /// PHONE_BENCH=out.png swift test --filter testPhoneBench: an off-screen page a browser can draw on for 60 s.
     func testPhoneBench() throws {
         guard let out = ProcessInfo.processInfo.environment["PHONE_BENCH"] else { throw XCTSkip("needs a phone") }
