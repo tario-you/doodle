@@ -1,0 +1,9 @@
+{
+  "id": "doodle",
+  "name": "Doodle",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Drawings inside your notes. Click one to draw on it with the Doodle app: trackpad, phone or tablet.",
+  "author": "Tario",
+  "isDesktopOnly": true
+}

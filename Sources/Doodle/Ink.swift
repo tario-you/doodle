@@ -7,7 +7,7 @@ enum Ink: String, Codable, CaseIterable {
     static let pens: [Ink] = [.black, .red, .blue, .green]
 
     var name: String { self == .eraser ? "Eraser" : rawValue.capitalized }
-    var width: Double { self == .eraser ? 32 : 7 }
+    var width: Double { 7 }
 
     func hex(dark: Bool) -> UInt32 {
         switch self {
@@ -28,21 +28,40 @@ enum Ink: String, Codable, CaseIterable {
 
 /// One pen-down to pen-up. `points` is flat [x, y, pressure, ...] in canvas coordinates.
 struct Stroke: Codable {
+    var id = 0  // for this session only
     var ink: Ink
     var width: Double
     var hasPressure: Bool  // real pressure (tablet, Pencil); otherwise it is simulated from speed
     var points: [Double]
 
+    enum CodingKeys: String, CodingKey { case ink, width, hasPressure, points }
+
     var bounds: CGRect {
-        var r = CGRect.null
-        for i in stride(from: 0, to: points.count - 2, by: 3) {
-            r = r.union(CGRect(x: points[i], y: points[i + 1], width: 0, height: 0))
+        guard points.count >= 3 else { return .null }
+        var x0 = points[0], x1 = x0, y0 = points[1], y1 = y0
+        for i in stride(from: 3, to: points.count - 2, by: 3) {
+            x0 = min(x0, points[i]); x1 = max(x1, points[i])
+            y0 = min(y0, points[i + 1]); y1 = max(y1, points[i + 1])
         }
-        return r.insetBy(dx: -width, dy: -width)
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).insetBy(dx: -width, dy: -width)
     }
 
-    func path(finished: Bool) -> CGPath {
-        Freehand.shared.path(points, width: width, hasPressure: hasPressure, finished: finished)
+    var path: CGPath { Freehand.shared.path(outline) }
+    var outline: [Double] { Freehand.shared.outline(points, width: width, hasPressure: hasPressure) }
+
+    /// Painted eraser marks from the first version are paper, not ink, so they are never touched.
+    func isTouched(at p: CGPoint, radius: Double) -> Bool {
+        guard ink != .eraser else { return false }
+        let reach = radius + width / 2, px = Double(p.x), py = Double(p.y)
+        var ax = points[0], ay = points[1]
+        if hypot(ax - px, ay - py) <= reach { return true }
+        for i in stride(from: 3, to: points.count - 2, by: 3) {
+            let bx = points[i], by = points[i + 1], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy
+            let t = l == 0 ? 0 : min(max(((px - ax) * dx + (py - ay) * dy) / l, 0), 1)
+            if hypot(ax + t * dx - px, ay + t * dy - py) <= reach { return true }
+            (ax, ay) = (bx, by)
+        }
+        return false
     }
 }
 
@@ -52,26 +71,29 @@ final class Freehand {
     static var resources = Bundle.main.resourceURL!
 
     private let context = JSContext()!
-    private let outline: JSValue
+    private let inkOutline: JSValue
 
     private init() {
         let url = Freehand.resources.appendingPathComponent("freehand.js")
         context.evaluateScript(try! String(contentsOf: url, encoding: .utf8))
-        outline = context.objectForKeyedSubscript("inkOutline")
+        inkOutline = context.objectForKeyedSubscript("inkOutline")
     }
 
-    func path(_ points: [Double], width: Double, hasPressure: Bool, finished: Bool) -> CGPath {
-        let path = CGMutablePath()
+    /// The flat outline [x, y, ...] of a stroke.
+    func outline(_ points: [Double], width: Double, hasPressure: Bool) -> [Double] {
         let js = context.jsGlobalContextRef
         guard let input = JSObjectMakeTypedArray(js, kJSTypedArrayTypeFloat64Array, points.count, nil),
-              let bytes = JSObjectGetTypedArrayBytesPtr(js, input, nil) else { return path }
+              let bytes = JSObjectGetTypedArrayBytesPtr(js, input, nil) else { return [] }
         points.withUnsafeBytes { bytes.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-        guard let result = outline.call(withArguments: [JSValue(jsValueRef: input, in: context)!, width, !hasPressure, finished]),
+        guard let result = inkOutline.call(withArguments: [JSValue(jsValueRef: input, in: context)!, width, !hasPressure]),
               let object = JSValueToObject(js, result.jsValueRef, nil),
-              let out = JSObjectGetTypedArrayBytesPtr(js, object, nil) else { return path }
-        let count = JSObjectGetTypedArrayLength(js, object, nil) / 2
+              let out = JSObjectGetTypedArrayBytesPtr(js, object, nil) else { return [] }
+        return Array(UnsafeBufferPointer(start: out.assumingMemoryBound(to: Double.self), count: JSObjectGetTypedArrayLength(js, object, nil)))
+    }
+
+    func path(_ xy: [Double]) -> CGPath {
+        let path = CGMutablePath(), count = xy.count / 2
         guard count > 2 else { return path }
-        let xy = out.assumingMemoryBound(to: Double.self)
         func p(_ i: Int) -> CGPoint { CGPoint(x: xy[2 * (i % count)], y: xy[2 * (i % count) + 1]) }
         func mid(_ i: Int) -> CGPoint { CGPoint(x: (p(i).x + p(i + 1).x) / 2, y: (p(i).y + p(i + 1).y) / 2) }
         path.move(to: mid(0))

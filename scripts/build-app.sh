@@ -23,6 +23,10 @@ cat > "$APP/Contents/Info.plist" <<'P'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>local.doodle</string>
+    <key>CFBundleURLSchemes</key><array><string>doodle</string></array>
+  </dict></array>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Lets your phone draw on this Mac over your Wi-Fi.</string>

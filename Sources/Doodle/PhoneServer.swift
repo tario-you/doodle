@@ -1,13 +1,16 @@
 import Foundation
 import Network
 
-/// Serves the drawing page to a phone on the same Wi-Fi and receives its strokes over a WebSocket.
+/// Serves the drawing page to a phone on the same Wi-Fi or on a cable, and receives its strokes over a WebSocket.
 /// Off until the phone button is first pressed. Only a phone that scanned the code (which holds the key) can draw.
 final class PhoneServer {
     var onMessage: ([String: Any]) -> Void = { _ in }
     var onChange: () -> Void = {}
     private(set) var connected = false
     private(set) var failure: String?
+    /// True when the phone is on a USB cable (iPhone Personal Hotspot's own network).
+    private(set) var cable = false
+    private let monitor = NWPathMonitor()
 
     /// Changes whenever the page does, so a phone holding an older page reloads itself.
     lazy var version = String((template() ?? "").utf8.reduce(UInt64(5381)) { $0 &* 33 &+ UInt64($1) }, radix: 36)
@@ -28,18 +31,24 @@ final class PhoneServer {
     }
 
     var url: String? {
-        guard let host = Self.wifiAddress, let port = page?.port, page?.state == .ready, socket?.state == .ready else { return nil }
+        guard let host = Self.addresses.first, let port = page?.port, page?.state == .ready, socket?.state == .ready else { return nil }
         return "http://\(host):\(port)/\(key)"
     }
 
     func start() {
         guard page == nil else { return onChange() }
+        monitor.pathUpdateHandler = { [weak self] _ in
+            self?.send(["t": "hosts", "hosts": Self.addresses])  // a cable was plugged in or out
+            self?.onChange()
+        }
+        monitor.start(queue: .main)
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
         ws.maximumMessageSize = 1 << 20
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let socketParameters = NWParameters(tls: nil, tcp: tcp)
+        socketParameters.serviceClass = .interactiveVideo
         socketParameters.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
         page = listen(.tcp, port: port) { [weak self] in self?.servePage($0) }
         socket = listen(socketParameters, port: port + 1) { [weak self] in self?.accept($0) }
@@ -133,11 +142,13 @@ final class PhoneServer {
             }
             if let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 if c === self.phone {
+                    if let n = message["ping"] as? NSNumber { self.send(["t": "pong", "n": n]) }
                     self.onMessage(message)
                 } else if message["key"] as? String == self.key {
                     let old = self.phone
                     self.phone = c
                     self.connected = true
+                    self.cable = c.currentPath?.localEndpoint.map { "\($0)".contains(Self.cablePrefix) } ?? false
                     old?.cancel()
                     self.onChange()
                     self.onMessage(message)
@@ -157,13 +168,15 @@ final class PhoneServer {
         onChange()
     }
 
-    /// The Mac's address on Wi-Fi or Ethernet, never a VPN's.
-    static var wifiAddress: String? {
+    private static let cablePrefix = "172.20.10."
+
+    /// This Mac's Wi-Fi, Ethernet and phone-cable addresses, never a VPN's. Wi-Fi first.
+    static var addresses: [String] {
         var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return nil }
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
         defer { freeifaddrs(list) }
         var found: [(name: String, ip: String)] = []
-        for entry in sequence(first: list!, next: { $0.pointee.ifa_next }) {
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let i = entry.pointee, name = String(cString: i.ifa_name)
             guard name.hasPrefix("en"), i.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING),
                   let a = i.ifa_addr, a.pointee.sa_family == UInt8(AF_INET) else { continue }
@@ -172,6 +185,6 @@ final class PhoneServer {
             let ip = String(cString: host)
             if !ip.hasPrefix("169.254") { found.append((name, ip)) }
         }
-        return (found.first { $0.name == "en0" } ?? found.first)?.ip
+        return (found.filter { $0.name == "en0" } + found.filter { $0.name != "en0" }).map(\.ip)
     }
 }

@@ -1,0 +1,13 @@
+.doodle-embed { cursor: pointer; border-radius: 8px; transition: background-color 0.15s; }
+.doodle-embed:hover { background-color: var(--background-modifier-hover); }
+.doodle-embed img { cursor: pointer; max-width: 100%; }
+.doodle-embed.is-blank { position: relative; display: inline-block; background-color: var(--background-secondary); }
+.doodle-embed.is-blank::after {
+  content: "Click to draw";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  pointer-events: none;
+}

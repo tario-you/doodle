@@ -54,11 +54,44 @@ final class DoodleTests: XCTestCase {
         c.undo(); XCTAssertEqual(c.strokes.count, 3)
     }
 
+    func testEraserTakesWholeStrokesInOneUndo() {
+        let c = app.canvas
+        for y in [100.0, 200, 300] {
+            c.begin(.pointer, at: CGPoint(x: 0, y: y))
+            c.extend(.pointer, to: CGPoint(x: 400, y: y))
+            c.end(.pointer)
+        }
+        let before = c.strokes.map(\.id)
+        c.begin(.pointer, at: CGPoint(x: 200, y: 60), ink: .eraser)
+        c.extend(.pointer, to: CGPoint(x: 200, y: 240))  // one fast move across the first two
+        c.end(.pointer)
+        XCTAssertEqual(c.strokes.map(\.id), [before[2]])
+        c.undo()
+        XCTAssertEqual(c.strokes.map(\.id), before)  // back, and in the same order
+        c.begin(.pointer, at: CGPoint(x: 600, y: 200), ink: .eraser)
+        c.end(.pointer)
+        XCTAssertEqual(c.strokes.count, 3)
+    }
+
+    func testNoteFileRoundTripAndRefusals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Doodle.svg")
+        try NoteFile.write([Stroke(ink: .red, width: 7, hasPressure: false, points: [10, 10, 0.5, 90, 40, 0.5])], to: file)
+        let back = try XCTUnwrap(NoteFile.read(file))
+        XCTAssertEqual(back[0].points, [10, 10, 0.5, 90, 40, 0.5])
+        XCTAssertNoThrow(try XMLDocument(contentsOf: file))
+        let other = dir.appendingPathComponent("logo.svg")
+        try "<svg/>".write(to: other, atomically: true, encoding: .utf8)
+        XCTAssertNil(NoteFile.read(other))  // someone else's picture is never opened, so never overwritten
+    }
+
     func testTabletPressureWidensInk() {
         func width(_ pressure: Double) -> CGFloat {
             var s = Stroke(ink: .black, width: 10, hasPressure: true, points: [])
             for i in 0..<40 { s.points += [Double(i) * 5, 0, pressure] }
-            return s.path(finished: true).boundingBox.height
+            return s.path.boundingBox.height
         }
         XCTAssertGreaterThan(width(0.9), width(0.2) * 1.5)
     }

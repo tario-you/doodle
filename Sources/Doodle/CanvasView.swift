@@ -2,29 +2,51 @@ import AppKit
 
 enum InputSource: Hashable { case pointer, trackpad, phone }
 
+/// What changed on the page, so a phone can be told only that.
+enum Edit {
+    case added(Stroke, InputSource?)
+    case removed([Int])
+    case reset
+}
+
 /// The paper. Every stroke is one CAShapeLayer, so ink stays sharp at any zoom and only the live stroke is redrawn.
-/// Undo history is from Napkin (alex-k03/napkin).
 final class CanvasView: NSView {
     static let side: CGFloat = 20_000
 
-    private enum Action {
-        case stroke(Stroke)
-        case clear([Stroke])
+    final class Item {
+        let stroke: Stroke
+        let layer: CAShapeLayer
+        let bounds: CGRect
+        init(_ stroke: Stroke, _ layer: CAShapeLayer) {
+            self.stroke = stroke
+            self.layer = layer
+            bounds = stroke.bounds
+        }
     }
 
-    private(set) var strokes: [Stroke] = []
-    private var layers: [CAShapeLayer] = []
+    private enum Action {
+        case add([Item])
+        case remove([Item])
+    }
+
+    /// In drawing order, which is also id order.
+    private var items: [Item] = []
     private var live: [InputSource: (stroke: Stroke, layer: CAShapeLayer)] = [:]
+    private var erasing: [InputSource: (at: CGPoint, gone: [Item])] = [:]
     private var undoStack: [Action] = []
     private var redoStack: [Action] = []
+    private var nextID = 1
+    private let ring = CAShapeLayer()
 
     var ink: Ink = .black
-    var onChange: () -> Void = {}
+    var onEdit: (Edit) -> Void = { _ in }
+    var onAppearance: () -> Void = {}
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onTouches: ([FingerTouch]) -> Void = { _ in }
     var trackpadActive = false
     private var tabletEraser = false
 
+    var strokes: [Stroke] { items.map(\.stroke) }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
@@ -40,91 +62,181 @@ final class CanvasView: NSView {
         wantsLayer = true
         allowedTouchTypes = [.indirect]
         wantsRestingTouches = false
+        ring.fillColor = nil
+        ring.zPosition = 1
+        ring.isHidden = true
+        ring.actions = ["path": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(ring)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: Drawing, shared by every input
 
-    func begin(_ source: InputSource, at p: CGPoint, pressure: Double? = nil, ink: Ink? = nil) {
+    func begin(_ source: InputSource, at p: CGPoint, pressure: Double? = nil, ink: Ink? = nil, width: Double? = nil) {
         end(source)
         let ink = ink ?? self.ink
-        let stroke = Stroke(ink: ink, width: ink.width / zoom, hasPressure: pressure != nil,
+        if ink == .eraser {
+            erasing[source] = (p, [])
+            erase(source, to: p)
+            return
+        }
+        let stroke = Stroke(id: nextID, ink: ink, width: width ?? ink.width / zoom, hasPressure: pressure != nil,
                             points: [p.x, p.y, pressure ?? 0.5])
-        let layer = makeLayer(stroke, finished: false)
+        nextID += 1
+        let layer = makeLayer(stroke)
         self.layer?.addSublayer(layer)
         live[source] = (stroke, layer)
     }
 
     func extend(_ source: InputSource, to p: CGPoint, pressure: Double? = nil) {
+        if erasing[source] != nil { return erase(source, to: p) }
+        extend(source, by: [p.x, p.y, pressure ?? 0.5])
+    }
+
+    /// Adds flat [x, y, pressure, ...]. `ahead` is where the pen will be by the time this is on screen:
+    /// it is drawn now and replaced by the real points when they come.
+    func extend(_ source: InputSource, by points: [Double], ahead: [Double] = []) {
         guard var item = live[source] else { return }
-        item.stroke.points += [p.x, p.y, pressure ?? 0.5]
+        item.stroke.points += points
         live[source] = item
-        setPath(item.stroke.path(finished: false), on: item.layer)
+        var shown = item.stroke
+        shown.points += ahead
+        setPath(shown.path, on: item.layer)
     }
 
     func end(_ source: InputSource) {
-        guard let item = live.removeValue(forKey: source) else { return }
-        setPath(item.stroke.path(finished: true), on: item.layer)
-        strokes.append(item.stroke)
-        layers.append(item.layer)
-        undoStack.append(.stroke(item.stroke))
-        redoStack = []
-        onChange()
+        if let pass = erasing.removeValue(forKey: source) {
+            ring.isHidden = true
+            if !pass.gone.isEmpty { record(.remove(pass.gone)) }
+        }
+        guard let done = live.removeValue(forKey: source) else { return }
+        setPath(done.stroke.path, on: done.layer)
+        let item = Item(done.stroke, done.layer)
+        insert([item])
+        record(.add([item]))
+        onEdit(.added(item.stroke, source))
     }
 
     func cancel(_ source: InputSource) {
         live.removeValue(forKey: source)?.layer.removeFromSuperlayer()
+        if let pass = erasing.removeValue(forKey: source) {
+            ring.isHidden = true
+            if !pass.gone.isEmpty {
+                insert(pass.gone)
+                onEdit(.reset)
+            }
+        }
+    }
+
+    // MARK: Eraser: a touch takes the whole stroke
+
+    private var eraserRadius: CGFloat { 9 / zoom }
+
+    private func erase(_ source: InputSource, to p: CGPoint) {
+        guard let from = erasing[source]?.at else { return }
+        erasing[source]?.at = p
+        let r = eraserRadius
+        ring.path = CGPath(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        ring.lineWidth = 1.5 / zoom
+        ring.strokeColor = Ink.black.color(dark: isDark).withAlphaComponent(0.45).cgColor
+        ring.isHidden = false
+        let steps = max(1, Int(hypot(p.x - from.x, p.y - from.y) / r))
+        var hit = Set<Int>()
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let q = CGPoint(x: from.x + (p.x - from.x) * t, y: from.y + (p.y - from.y) * t)
+            for item in items where !hit.contains(item.stroke.id) && item.bounds.insetBy(dx: -r, dy: -r).contains(q)
+                && item.stroke.isTouched(at: q, radius: r) { hit.insert(item.stroke.id) }
+        }
+        erase(source, ids: hit)
+    }
+
+    /// The phone finds what it touched itself, so its page and this one cannot disagree.
+    func erase(_ source: InputSource, ids: Set<Int>) {
+        let gone = items.filter { ids.contains($0.stroke.id) }
+        guard erasing[source] != nil, !gone.isEmpty else { return }
+        erasing[source]?.gone += gone
+        remove(gone)
+        onEdit(.removed(gone.map(\.stroke.id)))
     }
 
     // MARK: History
 
+    private func record(_ action: Action) {
+        undoStack.append(action)
+        redoStack = []
+    }
+
     func load(_ saved: [Stroke]) {
-        strokes = saved
-        rebuild()
+        for source in [InputSource.pointer, .trackpad, .phone] { cancel(source) }
+        remove(items)
+        undoStack = []
+        redoStack = []
+        insert(saved.map { s in
+            var s = s
+            s.id = nextID
+            nextID += 1
+            return Item(s, makeLayer(s))
+        })
+        onEdit(.reset)
     }
 
     func undo() {
         guard let action = undoStack.popLast() else { return }
         switch action {
-        case .stroke:
-            strokes.removeLast()
-            layers.removeLast().removeFromSuperlayer()
-        case .clear(let old):
-            strokes = old
-            rebuild()
+        case .add(let i): remove(i)
+        case .remove(let i): insert(i)
         }
         redoStack.append(action)
-        onChange()
+        onEdit(.reset)
     }
 
     func redo() {
         guard let action = redoStack.popLast() else { return }
         switch action {
-        case .stroke(let stroke): strokes.append(stroke)
-        case .clear: strokes = []
+        case .add(let i): insert(i)
+        case .remove(let i): remove(i)
         }
-        rebuild()
         undoStack.append(action)
-        onChange()
+        onEdit(.reset)
     }
 
     func clear() {
-        guard !strokes.isEmpty else { return }
-        undoStack.append(.clear(strokes))
-        redoStack = []
-        strokes = []
-        rebuild()
-        onChange()
+        guard !items.isEmpty else { return }
+        record(.remove(items))
+        remove(items)
+        onEdit(.reset)
+    }
+
+    private func insert(_ new: [Item]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for item in new {
+            let at = items.firstIndex { $0.stroke.id > item.stroke.id } ?? items.count
+            if at < items.count { layer?.insertSublayer(item.layer, below: items[at].layer) } else { layer?.addSublayer(item.layer) }
+            items.insert(item, at: at)
+            item.layer.fillColor = item.stroke.ink.color(dark: isDark).cgColor
+        }
+        CATransaction.commit()
+    }
+
+    private func remove(_ old: [Item]) {
+        let ids = Set(old.map(\.stroke.id))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        old.forEach { $0.layer.removeFromSuperlayer() }
+        CATransaction.commit()
+        items.removeAll { ids.contains($0.stroke.id) }
     }
 
     // MARK: Layers
 
-    private func makeLayer(_ stroke: Stroke, finished: Bool) -> CAShapeLayer {
+    private func makeLayer(_ stroke: Stroke) -> CAShapeLayer {
         let layer = CAShapeLayer()
         layer.actions = ["path": NSNull(), "fillColor": NSNull(), "contents": NSNull()]
         layer.fillColor = stroke.ink.color(dark: isDark).cgColor
-        layer.path = stroke.path(finished: finished)
+        layer.path = stroke.path
         return layer
     }
 
@@ -135,12 +247,6 @@ final class CanvasView: NSView {
         CATransaction.commit()
     }
 
-    private func rebuild() {
-        layers.forEach { $0.removeFromSuperlayer() }
-        layers = strokes.map { makeLayer($0, finished: true) }
-        layers.forEach { layer?.addSublayer($0) }
-    }
-
     override func updateLayer() {
         layer?.backgroundColor = Ink.eraser.color(dark: isDark).cgColor
     }
@@ -148,16 +254,16 @@ final class CanvasView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
-        for (stroke, layer) in zip(strokes, layers) { layer.fillColor = stroke.ink.color(dark: isDark).cgColor }
+        for item in items { item.layer.fillColor = item.stroke.ink.color(dark: isDark).cgColor }
         for item in live.values { item.layer.fillColor = item.stroke.ink.color(dark: isDark).cgColor }
-        onChange()
+        onAppearance()
     }
 
     // MARK: Export
 
     /// Bounds of all pen ink plus a margin.
     var contentRect: CGRect? {
-        let r = strokes.filter { $0.ink != .eraser }.reduce(CGRect.null) { $0.union($1.bounds) }
+        let r = items.filter { $0.stroke.ink != .eraser }.reduce(CGRect.null) { $0.union($1.bounds) }
         return r.isNull ? nil : r.insetBy(dx: -40, dy: -40).integral
     }
 
@@ -171,9 +277,9 @@ final class CanvasView: NSView {
         c.translateBy(x: 0, y: CGFloat(c.height))
         c.scaleBy(x: scale, y: -scale)
         c.translateBy(x: -rect.minX, y: -rect.minY)
-        for stroke in strokes where stroke.bounds.intersects(rect) {
-            c.setFillColor(stroke.ink.color(dark: isDark).cgColor)
-            c.addPath(stroke.path(finished: true))
+        for item in items where item.bounds.intersects(rect) {
+            c.setFillColor(item.stroke.ink.color(dark: isDark).cgColor)
+            c.addPath(item.stroke.path)
             c.fillPath()
         }
         return c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }

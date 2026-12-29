@@ -5,12 +5,13 @@ Object.defineProperties(exports,{__esModule:{value:!0},[Symbol.toStringTag]:{val
 })(freehand);
 // Shared by the Mac app and the phone page, so ink looks the same on both.
 // pts: flat [x, y, pressure, ...]; returns the flat outline [x, y, ...].
+// `last` is always on: without it the tip trails the pen.
 // The library has distances in pixels built in, so ink is always computed at one size and scaled back.
-function inkOutline(pts, size, simulate, last) {
+function inkOutline(pts, size, simulate) {
   var k = 8 / size;
   var input = [];
   for (var i = 0; i + 2 < pts.length; i += 3) input.push([pts[i] * k, pts[i + 1] * k, pts[i + 2]]);
-  var o = freehand.getStroke(input, { size: 8, thinning: 0.55, smoothing: 0.5, streamline: 0.4, simulatePressure: simulate, last: last });
+  var o = freehand.getStroke(input, { size: 8, thinning: 0.55, smoothing: 0.5, streamline: 0.4, simulatePressure: simulate, last: true });
   var out = new Float64Array(o.length * 2);
   for (var j = 0; j < o.length; j++) { out[2 * j] = o[j][0] / k; out[2 * j + 1] = o[j][1] / k; }
   return out;

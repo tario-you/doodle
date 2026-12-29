@@ -27,119 +27,242 @@ hr{width:1px;height:22px;margin:0 4px;border:0;background:var(--text,#000);opaci
 <nav id="bar" hidden></nav>
 <script>/*FREEHAND*/</script>
 <script>
-const page = document.getElementById('page'), g = page.getContext('2d'), bar = document.getElementById('bar'), off = document.getElementById('off');
-const base = document.createElement('canvas'), bg = base.getContext('2d');
-let ws, scene = { strokes: [], colors: {}, ink: 'black', width: 0.02 }, live = null, sent = [], finger = null, queue = [], W = 1, H = 1, dpr = 1;
+// Everything is in the Mac page's own coordinates. `view` is the part of that page this phone shows.
+const $ = id => document.getElementById(id), page = $('page'), bar = $('bar'), off = $('off');
+const g = page.getContext('2d', { alpha: false, desynchronized: true });
+const base = document.createElement('canvas'), bg = base.getContext('2d', { alpha: false });
+let ws, wsHost = location.hostname, strokes = new Map(), colors = {}, dark = false, ink = 'black', view = null;
+let W = 1, H = 1, dpr = 1, live = null, sent = [], erasing = null;
 
-// Coordinates on the wire are in units of the page width, so x is 0...1 and y is 0...height/width.
-function fill(ctx, s, last) {
-  const o = inkOutline(s.p, s.w, !s.real, last), n = o.length / 2;
-  if (n < 3) return;
+const k = () => W / view.w;  // screen points per page unit
+function outline(s) {
+  const o = inkOutline(s.p, s.w, !s.real), n = o.length / 2, path = new Path2D();
+  if (n < 3) return path;
   const x = i => o[2 * (i % n)], y = i => o[2 * (i % n) + 1];
-  ctx.beginPath();
-  ctx.moveTo((x(0) + x(1)) / 2, (y(0) + y(1)) / 2);
-  for (let i = 1; i <= n; i++) ctx.quadraticCurveTo(x(i), y(i), (x(i) + x(i + 1)) / 2, (y(i) + y(i + 1)) / 2);
-  ctx.fillStyle = scene.colors[s.i] || '#1a1a1a';
-  ctx.fill();
+  path.moveTo((x(0) + x(1)) / 2, (y(0) + y(1)) / 2);
+  for (let i = 1; i <= n; i++) path.quadraticCurveTo(x(i), y(i), (x(i) + x(i + 1)) / 2, (y(i) + y(i + 1)) / 2);
+  path.closePath();
+  return path;
 }
+function add(s) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < s.p.length; i += 3) {
+    x0 = Math.min(x0, s.p[i]); x1 = Math.max(x1, s.p[i]); y0 = Math.min(y0, s.p[i + 1]); y1 = Math.max(y1, s.p[i + 1]);
+  }
+  s.box = [x0 - s.w, y0 - s.w, x1 + s.w, y1 + s.w];
+  s.path = outline(s);
+  strokes.set(s.id, s);
+}
+function aim(ctx) { const z = k() * dpr; ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z); }
+function paint(ctx, s, path) { ctx.fillStyle = colors[s.i] || '#1a1a1a'; ctx.fill(path); }
 function drawBase() {
+  if (!view) return;
   bg.setTransform(1, 0, 0, 1, 0, 0);
-  bg.fillStyle = scene.colors.eraser || '#fff';
+  bg.fillStyle = colors.eraser || '#fff';
   bg.fillRect(0, 0, base.width, base.height);
-  bg.setTransform(W * dpr, 0, 0, W * dpr, 0, 0);
-  for (const s of scene.strokes) fill(bg, s, true);
+  aim(bg);
+  const r = view.x + view.w, b = view.y + H / k();
+  for (const s of strokes.values()) if (s.box[0] < r && s.box[2] > view.x && s.box[1] < b && s.box[3] > view.y) paint(bg, s, s.path);
   draw();
 }
 function draw() {
+  if (!view) return;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.drawImage(base, 0, 0);
-  g.setTransform(W * dpr, 0, 0, W * dpr, 0, 0);
-  for (const s of sent) fill(g, s, true);
-  if (live) fill(g, live, false);
+  aim(g);
+  for (const s of sent) paint(g, s, s.path);
+  if (live) paint(g, live, outline({ ...live, p: live.p.concat(ahead()) }));
+  if (erasing) {
+    g.beginPath(); g.arc(erasing[0], erasing[1], reach(), 0, 7);
+    g.lineWidth = 1.5 / k(); g.strokeStyle = colors.black; g.globalAlpha = .45; g.stroke(); g.globalAlpha = 1;
+  }
 }
+let due = 0;
+function soon(f) { if (!due) due = requestAnimationFrame(() => { due = 0; f(); }); }
 function resize() {
+  const old = W;
   W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelRatio || 1, 3);
   for (const c of [page, base]) { c.width = W * dpr; c.height = H * dpr; }
-  drawBase();
-  send({ t: 'size', aspect: W / H });
+  if (view) { view.w *= W / old; moved(); drawBase(); }
 }
-function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
 
+// MARK: the link
+function send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); }
+function moved() { send({ t: 'view', x: view.x, y: view.y, w: view.w, h: H / k() }); }
+let rtts = [], lastPong = 0, lastTouch = 0, lastPing = 0;
+// A phone's radio naps when it is quiet, which is what makes Wi-Fi lag in bursts. Around drawing, keep it awake.
+setInterval(() => {
+  if (document.hidden || !ws || ws.readyState !== 1) return;
+  const now = performance.now();
+  if (now - lastPing < (now - lastTouch < 8000 ? 30 : 500)) return;
+  lastPing = now;
+  const m = [...rtts].sort((a, b) => a - b);
+  send({ t: 'ping', ping: now, rtt: m.length ? m[m.length >> 1] : -1, p90: m.length ? m[Math.floor(m.length * .9)] : -1 });
+  if (now - lastPong > 2500) ws.close();
+}, 15);
+
+function open(host) {
+  const mine = new WebSocket(`ws://${host}:__PORT__`);
+  mine.onopen = () => {
+    const old = ws;
+    ws = mine; wsHost = host; rtts = []; lastPong = performance.now();
+    if (old && old !== mine) old.close();
+    ws.send(JSON.stringify({ key: '__KEY__', t: 'hello', aspect: W / H, ...(view ? { x: view.x, y: view.y, w: view.w, h: H / k() } : {}) }));
+  };
+  mine.onmessage = e => { if (mine === ws) heard(JSON.parse(e.data)); };
+  mine.onclose = () => {
+    if (ws && mine !== ws) return;
+    ws = null;
+    off.hidden = false; bar.hidden = true; live = erasing = null; sent = []; fingers.clear(); mode = '';
+    setTimeout(() => { if (!ws) open(wsHost === location.hostname ? wsHost : wsHost = location.hostname); }, 700);
+  };
+}
+function heard(m) {
+  switch (m.t) {
+    case 'pong':
+      lastPong = performance.now();
+      rtts.push(lastPong - m.n);
+      if (rtts.length > 60) rtts.shift();
+      return;
+    case 'hosts': {
+      const cable = m.hosts.find(h => h.startsWith('172.20.10.'));
+      if (cable && wsHost !== cable) open(cable);
+      return;
+    }
+    case 'view': view = { x: m.x, y: m.y, w: m.w }; break;
+    case 'add': if (m.mine) sent.shift(); add(m.stroke); break;
+    case 'gone': for (const id of m.ids) strokes.delete(id); break;
+    case 'style': style(m); break;
+    case 'scene':
+      if (m.version !== '__VERSION__') return location.reload();
+      strokes = new Map(); sent = [];
+      m.strokes.forEach(add);
+      if (m.view) view = m.view;
+      style(m);
+      off.hidden = true; bar.hidden = false;
+  }
+  soon(drawBase);
+}
+function style(m) {
+  colors = m.colors; dark = m.dark; ink = m.ink;
+  const s = document.documentElement.style;
+  s.setProperty('--paper', colors.eraser);
+  s.setProperty('--text', colors.black);
+  s.setProperty('--bar', dark ? 'rgba(52,52,54,.82)' : 'rgba(245,245,247,.82)');
+  s.setProperty('--bar-solid', dark ? '#343436' : '#f5f5f7');
+  tools();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastPong = performance.now(); if (!ws) open(location.hostname); } });
+
+// MARK: tools
 function tools() {
   const icon = d => `<svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   bar.innerHTML = ['black', 'red', 'blue', 'green'].map(i =>
-    `<button data-ink="${i}" aria-label="${i}" aria-pressed="${i === scene.ink}" style="--c:${scene.colors[i]}"><i></i></button>`).join('')
-    + `<button data-ink="eraser" aria-label="Eraser" aria-pressed="${scene.ink === 'eraser'}">${icon('<path d="M9 19l-4.6-4.6a1.5 1.5 0 010-2.1l8-8a1.5 1.5 0 012.1 0l5.200 5.200a1.500 1.500 0 010 2.100L12.400 19H9zM8.200 8.500l7.300 7.300M12.400 19H20"/>')}</button><hr>`
+    `<button data-ink="${i}" aria-label="${i}" aria-pressed="${i === ink}" style="--c:${colors[i]}"><i></i></button>`).join('')
+    + `<button data-ink="eraser" aria-label="Eraser" aria-pressed="${ink === 'eraser'}">${icon('<path d="M9 19l-4.6-4.6a1.5 1.5 0 010-2.1l8-8a1.5 1.5 0 012.1 0l5.2 5.2a1.5 1.5 0 010 2.1L12.400 19H9zM8.200 8.500l7.300 7.300M12.400 19H20"/>')}</button><hr>`
     + `<button data-undo aria-label="Undo">${icon('<path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-3"/>')}</button>`;
 }
 bar.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.ink) { scene.ink = b.dataset.ink; send({ t: 'ink', ink: scene.ink }); tools(); }
+  if (b.dataset.ink) { ink = b.dataset.ink; send({ t: 'ink', ink }); tools(); }
   else send({ t: 'undo' });
 });
 
-function connect() {
-  ws = new WebSocket(`ws://${location.hostname}:__PORT__`);
-  const mine = ws;
-  mine.onopen = () => { send({ key: '__KEY__', t: 'size', aspect: W / H }); };
-  mine.onmessage = e => {
-    scene = JSON.parse(e.data);
-    if (scene.version !== '__VERSION__') return location.reload();
-    sent = [];
-    const s = document.documentElement.style;
-    s.setProperty('--paper', scene.colors.eraser);
-    s.setProperty('--text', scene.colors.black);
-    s.setProperty('--bar', scene.dark ? 'rgba(52,52,54,.82)' : 'rgba(245,245,247,.82)');
-    s.setProperty('--bar-solid', scene.dark ? '#343436' : '#f5f5f7');
-    off.hidden = true; bar.hidden = false;
-    tools(); drawBase();
-  };
-  mine.onclose = () => {
-    if (mine !== ws) return;
-    off.hidden = false; bar.hidden = true; live = null; finger = null; queue = [];
-    setTimeout(connect, 1000);
-  };
+// MARK: one finger draws, two move and zoom the view
+const fingers = new Map();
+let mode = '', began = 0, trail = [], span = null;
+const at = e => [view.x + e.clientX / k(), view.y + e.clientY / k(), e.pointerType === 'pen' ? e.pressure : 0.5];
+const r2 = v => Math.round(v * 100) / 100;
+/// Where the pen will be in a frame's time, from its speed over the last 40 ms. Nothing when it is turning or slow.
+function ahead() {
+  if (trail.length < 3) return [];
+  const b = trail[trail.length - 1], a = trail[0], m = trail[trail.length >> 1], t = b[3] - a[3];
+  if (t < 8) return [];
+  const v1 = [m[0] - a[0], m[1] - a[1]], v2 = [b[0] - m[0], b[1] - m[1]], l1 = Math.hypot(...v1), l2 = Math.hypot(...v2);
+  const straight = l1 && l2 ? (v1[0] * v2[0] + v1[1] * v2[1]) / (l1 * l2) : 0;
+  if (straight < .8) return [];
+  const f = Math.min(16 / Math.max(b[3] - m[3], 8), 1) * (straight - .8) * 5;
+  return [r2(b[0] + v2[0] * f), r2(b[1] + v2[1] * f), b[2]];
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ws.readyState > 1) connect(); });
-
-const round = v => Math.round(v * 1e5) / 1e5;
-function pen(e) { return [round(e.clientX / W), round(e.clientY / W), e.pointerType === 'pen' ? round(e.pressure) : 0.5]; }
-let flushing = false;
-function flush() {
-  flushing = false;
-  if (queue.length) { send({ t: 'move', p: queue }); queue = []; }
-  draw();
+const reach = () => 14 / k();
+function touched(s, x, y, r) {
+  const p = s.p, d = r + s.w / 2;
+  if (s.i === 'eraser' || x < s.box[0] - r || x > s.box[2] + r || y < s.box[1] - r || y > s.box[3] + r) return false;
+  if (Math.hypot(p[0] - x, p[1] - y) <= d) return true;
+  for (let i = 3; i < p.length; i += 3) {
+    const ax = p[i - 3], ay = p[i - 2], dx = p[i] - ax, dy = p[i + 1] - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l, 0), 1) : 0;
+    if (Math.hypot(ax + t * dx - x, ay + t * dy - y) <= d) return true;
+  }
+  return false;
+}
+function erase(x, y) {
+  const from = erasing || [x, y], n = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / reach())), ids = [];
+  for (let i = 0; i <= n; i++) {
+    const qx = from[0] + (x - from[0]) * i / n, qy = from[1] + (y - from[1]) * i / n;
+    for (const s of strokes.values()) if (touched(s, qx, qy, reach())) { ids.push(s.id); strokes.delete(s.id); }
+  }
+  erasing = [x, y];
+  if (ids.length) send({ t: 'erase', ids });
+  soon(ids.length ? drawBase : draw);
+}
+function finish() {
+  if (live) { live.path = outline(live); sent.push(live); live = null; send({ t: 'end' }); }
+  if (erasing) { erasing = null; send({ t: 'end' }); }
+  trail = [];
+}
+function pinch() {
+  const [a, b] = [...fingers.values()];
+  return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 20) };
 }
 page.addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (bar.hidden) return;
-  if (finger !== null) { // a second finger: not a stroke
-    if (live && live.p.length < 30) { live = null; queue = []; send({ t: 'cancel' }); draw(); }
-    return;
+  lastTouch = performance.now();
+  if (bar.hidden || !view) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  try { page.setPointerCapture(e.pointerId); } catch {}
+  if (fingers.size === 1) {
+    mode = 'draw'; began = lastTouch;
+    bar.classList.add('drawing');
+    const p = at(e).map(r2);
+    if (ink === 'eraser') { send({ t: 'begin', ink, p }); erase(p[0], p[1]); return; }
+    live = { i: ink, w: 7.5 / k(), real: e.pointerType === 'pen', p };
+    trail = [[...p, e.timeStamp]];
+    send({ t: 'begin', ink, real: live.real, w: live.w, p });
+    draw();
+  } else if (fingers.size === 2) {
+    if (mode === 'draw') { // the first finger was the start of a pinch, unless it had been drawing a while
+      if (lastTouch - began < 180) { live = erasing = null; send({ t: 'cancel' }); } else finish();
+    }
+    mode = 'move'; span = pinch(); draw();
   }
-  finger = e.pointerId;
-  page.setPointerCapture(finger);
-  const p = pen(e), real = e.pointerType === 'pen';
-  live = { i: scene.ink, w: scene.ink === 'eraser' ? scene.eraserWidth : scene.width, real, p };
-  send({ t: 'begin', ink: live.i, real, p });
-  bar.classList.add('drawing');
-  draw();
 });
 page.addEventListener('pointermove', e => {
-  if (e.pointerId !== finger || !live) return;
-  const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-  for (const c of all.length ? all : [e]) { const p = pen(c); live.p.push(...p); queue.push(...p); }
-  if (!flushing) { flushing = true; requestAnimationFrame(flush); }
+  if (!fingers.has(e.pointerId)) return;
+  lastTouch = performance.now();
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (mode === 'move' && fingers.size >= 2) {
+    const now = pinch(), x = view.x + span.x / k(), y = view.y + span.y / k();
+    view.w = Math.min(Math.max(view.w * span.d / now.d, 40), 12000);
+    view.x = x - now.x / k(); view.y = y - now.y / k();
+    span = now;
+    soon(() => { moved(); drawBase(); });
+  } else if (mode === 'draw' && live) {
+    const all = e.getCoalescedEvents ? e.getCoalescedEvents() : [], p = [];
+    for (const c of all.length ? all : [e]) { const q = at(c).map(r2); p.push(...q); trail.push([...q, c.timeStamp || e.timeStamp]); }
+    while (trail.length > 3 && trail[trail.length - 1][3] - trail[0][3] > 40) trail.shift();
+    live.p.push(...p);
+    send({ t: 'move', p, q: ahead() });  // at once, not at the next screen refresh
+    soon(draw);
+  } else if (mode === 'draw' && erasing) { const q = at(e); erase(q[0], q[1]); }
 });
 function lift(e) {
-  if (e.pointerId !== finger) return;
-  finger = null;
-  bar.classList.remove('drawing');
-  if (!live) return;
-  if (queue.length) { send({ t: 'move', p: queue }); queue = []; }
-  sent.push(live); live = null;
-  send({ t: 'end' });
+  if (!fingers.delete(e.pointerId)) return;
+  lastTouch = performance.now();
+  if (mode === 'draw') finish();
+  if (fingers.size === 1) mode = 'wait';  // the last finger of a pinch does not draw
+  if (!fingers.size) { mode = ''; bar.classList.remove('drawing'); }
   draw();
 }
 page.addEventListener('pointerup', lift);
@@ -147,7 +270,7 @@ page.addEventListener('pointercancel', lift);
 document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 addEventListener('resize', resize);
 resize();
-connect();
+open(location.hostname);
 </script>
 </body>
 </html>

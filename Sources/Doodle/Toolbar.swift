@@ -10,6 +10,7 @@ final class ToolbarState {
     var showCode = false
     var url: String?
     var failure: String?
+    var lag: String?  // one way, phone to Mac
     var canUndo = false
 }
 
@@ -24,7 +25,7 @@ struct Toolbar: View {
         HStack(spacing: 2) {
             tool("rectangle.and.hand.point.up.left", "Draw on the trackpad (T)", on: state.trackpad,
                  label: state.trackpad ? "esc" : nil, action: trackpad)
-            tool("iphone", state.phone ? "Phone connected" : "Draw on your phone", on: state.phone, action: phone)
+            tool("iphone", state.phone ? "Phone connected" + (state.lag.map { ": \($0)" } ?? "") : "Draw on your phone", on: state.phone, action: phone)
                 .popover(isPresented: $state.showCode, arrowEdge: .top) { PhoneCode(state: state) }
             divider
             ForEach(Array(Ink.pens.enumerated()), id: \.element) { i, ink in swatch(ink, key: i + 1) }
@@ -93,7 +94,8 @@ private struct PhoneCode: View {
                 Image(nsImage: code).interpolation(.none).resizable().frame(width: 176, height: 176)
                     .padding(12).background(.white, in: .rect(cornerRadius: 14))
                     .accessibilityLabel("Code to open Doodle on your phone")
-                Text(state.phone ? "Connected" : "Scan with your phone’s camera\non the same Wi-Fi")
+                Text(state.phone ? state.lag ?? "Connected" : "Scan with your phone’s camera\non the same Wi-Fi")
+                    .monospacedDigit()
                     .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize()
             } else {
