@@ -56,11 +56,11 @@ final class DoodleTests: XCTestCase {
         return done()
     }
 
-    /// Runs script in the page and gives back what it returns.
+    /// Runs script in the page, or in another one, and gives back what it returns.
     @discardableResult
-    private func js(_ script: String) -> Any? {
+    private func js(_ script: String, in view: WKWebView? = nil) -> Any? {
         var answer: Any??
-        app.page.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) {
+        (view ?? app.page).callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) {
             if case .failure(let e) = $0 { XCTFail("\(e)") }
             answer = .some(try? $0.get())
         }
@@ -379,6 +379,137 @@ final class DoodleTests: XCTestCase {
         app.page.call("heard", ["t": "undo"])
         settle()
         XCTAssertEqual(kinds.sorted(), ["freedraw", "rectangle"])  // one undo brings it back
+    }
+
+    /// The phone's own page, as a phone gets it: served by the app, joined over its socket and touched there.
+    /// One finger draws an even line, the thumb's button aims a dot on the Mac, the eraser takes whole strokes, and two
+    /// fingers move and zoom the part of the page the phone shows.
+    func testThePhonesOwnPage() throws {
+        open()
+        let said = app.server.onMessage, changed = app.server.onChange
+        app.server = PhoneServer(port: 48731, key: "test", local: true)
+        app.server.onMessage = said
+        app.server.onChange = changed
+        app.server.start()
+        let phone = WKWebView(frame: NSRect(x: 0, y: 0, width: 393, height: 700))
+        phone.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+        let glass = NSWindow(contentRect: phone.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        glass.isReleasedWhenClosed = false
+        glass.contentView = phone
+        glass.alphaValue = 0
+        glass.ignoresMouseEvents = true
+        glass.orderFrontRegardless()
+        defer { glass.orderOut(nil) }
+        for _ in 0..<5 where !app.server.connected {  // the first try can come before the server listens
+            phone.load(URLRequest(url: URL(string: "http://127.0.0.1:48731/test")!))
+            wait(3) { self.app.server.connected }
+        }
+        XCTAssertTrue(app.server.connected)
+
+        // Fingers on the phone's page. `page`, `hold`, `bar`, `view` and the rest are the page's own.
+        let hands = """
+            const nap = ms => new Promise(r => setTimeout(r, ms))
+            const touch = (el, type, id, x, y) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', bubbles: true, cancelable: true }))
+            const drag = async (id, x0, y0, x1, y1, n = 12) => { for (let i = 1; i <= n; i++) { await nap(8); touch(page, 'pointermove', id, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) } }
+            const stroke = async (x0, y0, x1, y1) => { touch(page, 'pointerdown', 1, x0, y0); await drag(1, x0, y0, x1, y1); touch(page, 'pointerup', 1, x1, y1) }
+            const both = async (a, b, a1, b1, n = 10) => {
+              touch(page, 'pointerdown', 1, ...a); touch(page, 'pointerdown', 2, ...b)
+              for (let i = 1; i <= n; i++) { await nap(8); for (const [id, p, q] of [[1, a, a1], [2, b, b1]]) touch(page, 'pointermove', id, p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n) }
+              touch(page, 'pointerup', 1, ...a1); touch(page, 'pointerup', 2, ...b1); await nap(60)
+            };
+
+            """
+        @discardableResult func on(_ script: String) -> Any? { js(hands + script, in: phone) }
+        func numbers(_ script: String) -> [Double] { (on(script) as? [NSNumber])?.map(\.doubleValue) ?? [] }
+        /// The part of the page the phone shows: x, y, width, height, and screen points for each unit of the page.
+        func view() -> [Double] { numbers("return [view.x, view.y, view.w, H / k(), k()]") }
+        func lines() -> [[Double]] {
+            (js("return excalidraw.getSceneElements().map(e => [e.x, e.y, e.x + e.points.at(-1)[0], e.y + e.points.at(-1)[1], e.points.length, e.strokeWidth * 2.8, e.strokeOptions?.variability === 'constant' ? 1 : 0])") as? [[NSNumber]] ?? []).map { $0.map(\.doubleValue) }
+        }
+        func known() -> Int { (on("return strokes.size + sent.length * 100") as? Int) ?? -1 }  // the phone's copy, none still on its way
+        let layers = app.marks.layer?.sublayers?.compactMap { $0 as? CAShapeLayer } ?? []
+        let corners = try XCTUnwrap(layers.first), dot = try XCTUnwrap(layers.last)
+        func onMac(_ r: CGRect) -> CGRect { app.marks.convert(app.page.place.inView(r), from: app.page) }
+        func same(_ a: CGRect, _ b: CGRect, _ what: String, line: UInt = #line) {
+            for (x, y) in [(a.minX, b.minX), (a.minY, b.minY), (a.width, b.width), (a.height, b.height)] { XCTAssertEqual(x, y, accuracy: 0.6, what, line: line) }
+        }
+        XCTAssertTrue(wait(10) { on("return !bar.hidden && !!view && !hold.hidden") as? Bool == true }, "the phone shows the page and its tools")
+        var v = view()
+        XCTAssertEqual(v.count, 5)
+        same(corners.path?.boundingBoxOfPath ?? .zero, onMac(CGRect(x: v[0], y: v[1], width: v[2], height: v[3])), "the Mac marks the part the phone shows")
+        XCTAssertEqual(corners.opacity, 1)
+
+        // One finger draws, where it is, in one width.
+        on("await stroke(100, 300, 220, 300)")
+        XCTAssertTrue(wait { lines().count == 1 && known() == 1 })
+        var all = lines()
+        XCTAssertEqual(all[0][0], v[0] + 100 / v[4], accuracy: 0.02)
+        XCTAssertEqual(all[0][1], v[1] + 300 / v[4], accuracy: 0.02)
+        XCTAssertEqual(all[0][2], v[0] + 220 / v[4], accuracy: 0.02)
+        XCTAssertEqual(all[0][4], 13)  // every point the finger gave
+        XCTAssertEqual(all[0][5], 1.2, accuracy: 0.01)
+        XCTAssertEqual(all[0][6], 1, "one width, however fast the finger went")
+
+        // The thumb holds the button: the finger moves a dot on the Mac and draws nothing.
+        XCTAssertEqual(on("touch(hold, 'pointerdown', 9, 60, 560); touch(page, 'pointerdown', 1, 150, 450); await drag(1, 150, 450, 250, 500); return mode") as? String, "aim")
+        var spot = CGPoint(x: v[0] + 250 / v[4], y: v[1] + 500 / v[4])
+        XCTAssertTrue(wait { !dot.isHidden && abs((dot.path?.boundingBoxOfPath.midX ?? -99) - onMac(CGRect(origin: spot, size: .zero)).minX) < 0.6 })
+        XCTAssertEqual(dot.path?.boundingBoxOfPath.midY ?? -99, onMac(CGRect(origin: spot, size: .zero)).minY, accuracy: 0.6)
+        XCTAssertEqual(dot.opacity, 1)
+        XCTAssertEqual(lines().count, 1)
+        // Let go, and the next line starts at the dot.
+        XCTAssertEqual(on("touch(hold, 'pointerup', 9, 60, 560); const was = mode; await drag(1, 250, 500, 330, 500); touch(page, 'pointerup', 1, 330, 500); return was") as? String, "armed")
+        XCTAssertTrue(wait { lines().count == 2 && known() == 2 })
+        all = lines()
+        XCTAssertEqual(all[1][0], Double(spot.x), accuracy: 0.02)
+        XCTAssertEqual(all[1][1], Double(spot.y), accuracy: 0.02)
+        XCTAssertEqual(all[1][2], v[0] + 330 / v[4], accuracy: 0.02)
+        XCTAssertEqual(all[1][4], 13)
+        XCTAssertTrue(wait { dot.opacity < 0.5 }, "the dot dims and stays where the finger lifted")
+        XCTAssertFalse(dot.isHidden)
+
+        // The eraser takes the whole line it crosses, and only that one. One undo brings it back.
+        on("bar.querySelector('[data-ink=eraser]').click(); await nap(60); touch(page, 'pointerdown', 1, 160, 270); await drag(1, 160, 270, 160, 330, 8); touch(page, 'pointerup', 1, 160, 330)")
+        XCTAssertTrue(wait { lines().count == 1 && known() == 1 })
+        XCTAssertEqual(js("return excalidraw.getAppState().activeTool.type") as? String, "eraser")
+        XCTAssertEqual(lines()[0], all[1])
+        on("bar.querySelector('[data-undo]').click()")
+        XCTAssertTrue(wait { lines().count == 2 && known() == 2 })
+        XCTAssertEqual(lines().map { $0[4] }, [13, 13])
+        on("bar.querySelector('[data-ink=black]').click()")
+
+        // Two fingers move the part of the page the phone shows, then zoom it. They draw nothing.
+        let old = corners.path?.boundingBoxOfPath ?? .zero
+        on("await both([120, 300], [220, 300], [180, 340], [280, 340])")
+        var now = view()
+        XCTAssertEqual(now[0], v[0] - 60 / v[4], accuracy: 0.01)
+        XCTAssertEqual(now[1], v[1] - 40 / v[4], accuracy: 0.01)
+        XCTAssertEqual(now[2], v[2], accuracy: 0.01)
+        XCTAssertTrue(wait { abs((corners.path?.boundingBoxOfPath.minX ?? 0) - onMac(CGRect(x: now[0], y: now[1], width: now[2], height: now[3])).minX) < 0.6 })
+        same(corners.path?.boundingBoxOfPath ?? .zero, onMac(CGRect(x: now[0], y: now[1], width: now[2], height: now[3])), "the marks on the Mac moved with it")
+        XCTAssertEqual((corners.path?.boundingBoxOfPath.minX ?? 0) - old.minX, -60 / v[4] * app.page.place.zoom, accuracy: 0.6)
+        on("await both([146.5, 350], [246.5, 350], [96.5, 350], [296.5, 350])")
+        v = now
+        now = view()
+        XCTAssertEqual(now[2], v[2] / 2, accuracy: 0.01)  // twice as close
+        XCTAssertEqual(now[0] + now[2] / 2, v[0] + v[2] / 2, accuracy: 0.01)
+        XCTAssertTrue(wait { abs((corners.path?.boundingBoxOfPath.width ?? 0) - old.width / 2) < 0.6 })
+        XCTAssertEqual(lines().count, 2)
+        // A line drawn now lands where the phone looks.
+        on("await stroke(100, 300, 220, 300)")
+        XCTAssertTrue(wait { lines().count == 3 && known() == 3 })
+        all = lines()
+        XCTAssertEqual(all[2][0], now[0] + 100 / now[4], accuracy: 0.02)
+        XCTAssertEqual(all[2][1], now[1] + 300 / now[4], accuracy: 0.02)
+        XCTAssertEqual(all[2][2] - all[2][0], 120 / now[4], accuracy: 0.02)
+        spot = CGPoint(x: all[2][2], y: all[2][3])
+        XCTAssertEqual(dot.path?.boundingBoxOfPath.midX ?? -99, onMac(CGRect(origin: spot, size: .zero)).minX, accuracy: 0.6)
+
+        // The panel says how long a touch takes to reach the Mac.
+        XCTAssertTrue(wait(5) { self.app.state.lag != nil })
+        let lag = app.state.lag ?? ""
+        XCTAssertNotNil(lag.range(of: #"^(Wi-Fi|Cable), \d+ ms \(slowest tenth \d+ ms\)$"#, options: .regularExpression), lag)
+        print("PHONE lag on this Mac alone:", lag)
     }
 
     private func type(_ key: String) {
