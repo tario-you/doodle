@@ -29,13 +29,13 @@ const changes = [
     ['Fe(Mu,{...d,hideKeyBinding:!0})', 'Fe(Mu,{...d})'],
     ['title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n', 'keyBindingLabel:ks(a.type==="lasso"?"selection":a.type).replace("Shift+","⇧"),title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n'],
     ['checked:c===u,disabled:ut(t,u),title:Cu(u)', 'checked:c===u,disabled:ut(t,u),keyBindingLabel:ks(u)?.replace("Shift+","⇧"),title:Cu(u)'],
-    // The straightening tool, after the eraser. See tidy in page.jsx.
+    // The tidying tool, after the eraser. See tidy in page.jsx.
     // In a narrow window it is the first to go to the menu.
-    ['u("eraser")&&Fe(_u,{...d}),', `u("eraser")&&Fe(_u,{...d}),u("straighten")&&Fe(re,{type:"button",icon:${tidy},keyBindingLabel:"U",title:"Straighten handwriting \u2014 U","aria-label":"Straighten handwriting","data-testid":"toolbar-straighten",onClick:()=>window.doodle.tidy()}),`],
+    ['u("eraser")&&Fe(_u,{...d}),', `u("eraser")&&Fe(_u,{...d}),u("straighten")&&Fe(re,{type:"button",icon:${tidy},keyBindingLabel:"U",title:"Tidy handwriting \u2014 U","aria-label":"Tidy handwriting","data-testid":"toolbar-straighten",onClick:()=>window.doodle.tidy()}),`],
     ['var fU={rectangle:4,', 'var fU={straighten:-1,rectangle:4,'],
     ['UIOptions:r,foldedTools:p})', 'UIOptions:r,foldedTools:p.filter(f=>f!=="straighten"),straighten:p.includes("straighten")})'],
     ['tUe=({app:t,activeTool:e,setAppState:o,UIOptions:r,foldedTools:n})', 'tUe=({app:t,activeTool:e,setAppState:o,UIOptions:r,foldedTools:n,straighten:st})'],
-    ['Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F', `st&&Fe(ae.Item,{onSelect:()=>window.doodle.tidy(),icon:${tidy},shortcut:"U","data-testid":"toolbar-straighten",children:"Straighten handwriting"}),Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F`],
+    ['Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F', `st&&Fe(ae.Item,{onSelect:()=>window.doodle.tidy(),icon:${tidy},shortcut:"U","data-testid":"toolbar-straighten",children:"Tidy handwriting"}),Fe(ae.Item,{onSelect:()=>t.setActiveTool({type:"frame"}),icon:xo,shortcut:Gh.F`],
   ]],
 ]
 const ours = {
@@ -56,7 +56,7 @@ rmSync(out, { recursive: true, force: true })
 await build({
   entryPoints: [join(here, 'page.jsx')], outdir: out, bundle: true, splitting: true, format: 'esm', minify: true,
   jsx: 'automatic', conditions: ['production'], define: { 'process.env.NODE_ENV': '"production"', 'process.env.IS_PREACT': '"false"' },
-  loader: { '.woff2': 'file' }, external: ['/fonts/*'], target: 'safari26', plugins: [ours], logLevel: 'warning',
+  loader: { '.woff2': 'file', '.svg': 'text' }, external: ['/fonts/*'], target: 'safari26', plugins: [ours], logLevel: 'warning',
 })
 cpSync(join(here, 'index.html'), join(out, 'index.html'))
 cpSync(join(prod, 'fonts'), join(out, 'fonts'), { recursive: true })

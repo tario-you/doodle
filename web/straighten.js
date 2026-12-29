@@ -183,10 +183,10 @@ function lean(marks, near = 0, reach = 0.9) {
   return { lean: weighted(parts), ink: sum(parts, p => p[1]) }
 }
 
-/// Takes [{ id, points: [[x, y], ...] }] in the order they were written; gives back Map(id => points) for what moved.
+/// Takes [{ id, points: [[x, y], ...] }] in the order they were written; gives back Map(id => points) for what moved, and its lines as `lines`.
 export function straighten(strokes) {
   const drawn = strokes.map(s => ({ id: s.id, points: s.points, box: bounds(s.points) }))
-  if (!drawn.length) return new Map()
+  if (!drawn.length) return Object.assign(new Map(), { lines: [] })
   // Underlines, boxes and long arrows are drawings: far larger than the writing, or long and straight. They stay.
   look(drawn)
   const common = tall(drawn), across = m => Math.hypot(m.box.w, m.box.h)
@@ -230,11 +230,13 @@ export function straighten(strokes) {
   for (const row of rows) { const at = marks(row).map(m => order.get(m)); row.first = Math.min(...at); row.last = Math.max(...at) }
   rows.sort((a, b) => a.first - b.first)
   for (let i = 0; i + 1 < rows.length;) {
-    const a = rows[i], b = rows[i + 1], H = Math.max(a.H, b.H), apart = b.box.l - a.box.r
+    // A quote opens between them: it goes along with what it is on.
+    const quote = i + 2 < rows.length && rows[i + 1].H < 0.6 * Math.min(rows[i].H, rows[i + 2].H) && rows[i + 1].line.length < 3 ? rows[i + 1] : null
+    const a = rows[i], b = rows[quote ? i + 2 : i + 1], H = Math.max(a.H, b.H), apart = b.box.l - a.box.r
     if (b.first - a.last > 4 || apart < -H || apart > 6 * H || Math.abs(b.base - a.base) > 2.5 * H || Math.max(a.H, b.H) > 1.6 * Math.min(a.H, b.H)) { i++; continue }
-    for (const l of b.line) turn(l, p => p.map(([x, y]) => [x, y + a.base - b.base]))
-    const line = [...a.line, ...b.line]
-    rows.splice(i, 2, { line, H: median(line.map(size)), base: a.base, box: around(line), first: a.first, last: b.last })
+    for (const l of [...b.line, ...quote?.line ?? []]) turn(l, p => p.map(([x, y]) => [x, y + a.base - b.base]))
+    const line = [...a.line, ...quote?.line ?? [], ...b.line]
+    rows.splice(i, quote ? 3 : 2, { line, H: median(line.map(size)), base: a.base, box: around(line), first: a.first, last: b.last })
   }
 
   // Back to the page: lines that stand under each other turn together, so they keep their order and their places.
@@ -264,6 +266,8 @@ export function straighten(strokes) {
     }
   }
   const out = new Map()
+  // The lines themselves, for reading them: their strokes, their letters' size, and where they stand.
+  out.lines = rows.map(row => ({ ids: marks(row).map(m => m.id), H: row.H, base: row.base + row.go[1], characters: marks(row).filter(m => m.part).length > row.line.length / 2 }))
   for (const row of rows) for (const m of marks(row)) out.set(m.id, m.points.map(([x, y]) => [x + row.go[0], y + row.go[1]]))
   // A dot, a quote or an arrow on its own goes along with the letter it is nearest to.
   const set = rows.flatMap(row => row.line.map(l => ({ l, row })))
