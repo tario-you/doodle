@@ -1,0 +1,368 @@
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  CaptureUpdateAction as Capture, CommandPalette, Excalidraw, MainMenu, applyDarkModeFilter, exportScene, getCommonBounds,
+  getSceneVersion, newElementWith, restoreElements, useHandleLibrary,
+} from '@excalidraw/excalidraw'
+import '@excalidraw/excalidraw/index.css'
+import './doodle.css'
+
+// The page is the Excalidraw editor. This file joins it to the Mac app: files, the pen's button, keys and the phone.
+// The app calls window.doodle; `tell` answers.
+const tell = (t, m = {}) => window.webkit?.messageHandlers.doodle.postMessage({ t, ...m })
+const PENS = { black: '#1e1e1e', red: '#e03131', blue: '#1971c2', green: '#2f9e44' }
+const WIDTHS = { thin: 0.8, medium: 1.2, bold: 2.5 }  // on the page; build.mjs sets the same three
+const SCALE = 2.8  // how wide Excalidraw draws an even pen line of strokeWidth 1
+
+let api = null, update = () => {}, dark = false
+const state = () => api.getAppState()
+const paper = () => state().viewBackgroundColor
+const scene = (elements, captureUpdate, appState) => api.updateScene({ elements, appState, captureUpdate })
+const all = () => api.getSceneElementsIncludingDeleted()
+
+// MARK: Ink
+
+function box(points) {
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1])
+  return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
+}
+/// A pen line from flat [x, y, pressure, ...] in page coordinates.
+function ink(flat, color, width) {
+  const points = pairs(flat, flat[0], flat[1])
+  if (points.length === 1) points.push([0.0001, 0.0001])  // a dot
+  return restoreElements([{
+    type: 'freedraw', x: flat[0], y: flat[1], points, pressures: [], simulatePressure: true, strokeColor: color, strokeWidth: width / SCALE,
+    strokeOptions: { variability: 'constant', streamline: 0.5 }, ...box(points),
+  }], null)[0]
+}
+function pairs(flat, x, y) {
+  const points = []
+  for (let i = 0; i + 2 < flat.length; i += 3) points.push([flat[i] - x, flat[i + 1] - y])
+  return points
+}
+/// A stroke of the app's first drawings. Pen lines that followed the pressure came out at three quarters of their set width.
+const OLD = { black: '#1e1e1e', red: '#f0443a', blue: '#1f7bf2', green: '#22ad57', eraser: '#ffffff' }
+const fromStroke = s => ink(s.points, OLD[s.ink], s.hasPressure ? s.width * 0.75 : s.width)
+
+// MARK: Files. A drawing is an ordinary SVG that also holds its scene, so it shows in a note with or without Doodle.
+
+let path = null, saved = '', seen = '', timer = 0, saving = Promise.resolve()
+const version = () => `${getSceneVersion(all())} ${paper()}`
+
+async function open(to, text) {
+  await flush()
+  path = null
+  const data = JSON.parse(text || '[]'), old = Array.isArray(data)
+  const elements = old ? data.filter(s => s.points.length > 2).map(fromStroke) : restoreElements(data.elements, null, { repairBindings: true })
+  if (data.files) api.addFiles(Object.values(data.files))
+  const { width, height } = state(), view = { scrollX: 0, scrollY: 0, zoom: { value: 1 } }
+  if (elements.length) {  // under the toolbar, or in the middle when it is too tall for that
+    const [x0, y0, x1, y1] = getCommonBounds(elements)
+    view.scrollX = width / 2 - (x0 + x1) / 2
+    view.scrollY = y1 - y0 < height - 192 ? 96 - y0 : height / 2 - (y0 + y1) / 2
+  }
+  scene(elements, Capture.NEVER, { ...view, viewBackgroundColor: data.background ?? '#ffffff', selectedElementIds: {}, selectedGroupIds: {} })
+  await new Promise(r => setTimeout(r))
+  api.history.clear()
+  api.setActiveTool({ type: 'freedraw' })
+  path = to
+  saved = seen = version()
+  phone.known.clear()
+  if (phone.on) sendScene()
+  return elements.length
+}
+
+function save() {
+  clearTimeout(timer)
+  timer = 0
+  return saving = saving.catch(() => {}).then(async () => {
+    const at = path, now = version()
+    if (at === null || now === saved) return
+    const text = await file()
+    saved = now
+    tell('save', { path: at, text })
+  })
+}
+async function flush() {
+  if (path === null) return
+  if (state().editingTextElement) document.activeElement?.blur()
+  await new Promise(r => setTimeout(r))
+  await save()
+}
+function later() {
+  clearTimeout(timer)
+  timer = setTimeout(() => state().cursorButton === 'down' ? later() : save(), 350)
+}
+
+const round = v => Math.round(v * 100) / 100
+async function file() {
+  const elements = api.getSceneElements(), background = paper(), used = new Set(elements.map(e => e.fileId))
+  const files = Object.fromEntries(Object.entries(api.getFiles()).filter(([id]) => used.has(id)))
+  const data = elements.length || background !== '#ffffff' ? {
+    type: 'doodle', version: 2, background, files,
+    elements: elements.map(e => e.type === 'freedraw' ? { ...e, points: e.points.map(p => p.map(round)) } : e),
+  } : []
+  // Escaped so that no text in the drawing can end the metadata.
+  const json = JSON.stringify(data).replace(/[<>&]/g, c => '\\u00' + c.charCodeAt(0).toString(16))
+  const end = `<metadata id="doodle">${json}</metadata>\n</svg>\n`
+  if (!elements.length) return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160">\n${end}`
+  const svg = await exportScene({
+    type: 'svg', data: { elements, files, appState: { viewBackgroundColor: background } },
+    config: { padding: 8, theme: 'light', canvasBackgroundColor: background === '#ffffff' ? false : background },
+  })
+  // In a dark note the drawing turns dark the way the editor does it, and pictures keep their colours.
+  const night = '<style>@media(prefers-color-scheme:dark){svg{filter:invert(93%) hue-rotate(180deg)}image{filter:invert(100%) hue-rotate(180deg) saturate(1.25)}}</style>'
+  return svg.outerHTML.replaceAll('&nbsp;', '&#160;').replace(/<\/svg>\s*$/, () => night + end)
+}
+
+function changed() {
+  if (!api || path === null) return
+  const now = state()
+  if (now.activeTool.type !== 'eraser' && now.activeTool.type !== 'image') before = { type: now.activeTool.type, locked: now.activeTool.locked }
+  remember(now)
+  const v = version()
+  if (v !== seen) {
+    seen = v
+    later()
+  }
+  if (phone.on && now.cursorButton !== 'down') sync()
+}
+
+// MARK: Every point of the pen. The editor keeps one a frame, too few for small handwriting, so its line is given them all.
+
+let raw = null
+const onCanvas = e => e.target.classList?.contains('excalidraw__canvas')
+const toPage = e => { const now = state(); return [e.clientX / now.zoom.value - now.scrollX, e.clientY / now.zoom.value - now.scrollY] }
+function refine() {
+  const line = state().newElement
+  if (raw?.length > 1 && line?.type === 'freedraw') {
+    const points = raw.map(([x, y]) => [x - line.x, y - line.y])
+    api.mutateElement(line, { points, pressures: line.simulatePressure ? [] : points.map((_, i) => line.pressures[i] ?? line.pressures.at(-1) ?? 0.5), ...box(points) })
+  }
+}
+addEventListener('pointerdown', e => { raw = api && e.button === 0 && onCanvas(e) && state().activeTool.type === 'freedraw' ? [toPage(e)] : null }, true)
+addEventListener('pointermove', e => {
+  if (!raw) return
+  const all = e.getCoalescedEvents?.() ?? []
+  for (const c of all.length ? all : [e]) {
+    const p = toPage(c), last = raw.at(-1)
+    if (p[0] !== last[0] || p[1] !== last[1]) raw.push(p)
+  }
+  requestAnimationFrame(refine)
+}, true)
+addEventListener('pointerup', () => { if (raw) refine(); raw = null }, true)
+addEventListener('pointercancel', () => { raw = null }, true)
+
+// MARK: Pens
+
+let before = { type: 'freedraw' }  // what the eraser goes back to
+
+/// The pen's button: the eraser, or back to the tool and colour from before.
+function eraser() { api.setActiveTool(state().activeTool.type === 'eraser' ? before : { type: 'eraser' }) }
+
+/// A colour for what is selected, for the shape tool in hand, or else for the pen.
+function pick(color) {
+  const now = state(), chosen = now.selectedElementIds
+  const some = Object.keys(chosen).length > 0
+  scene(some ? all().map(e => chosen[e.id] ? newElementWith(e, { strokeColor: color }) : e) : undefined,
+    some ? Capture.IMMEDIATELY : Capture.EVENTUALLY, { currentItemStrokeColor: color })
+  if (!some && ['eraser', 'selection', 'lasso', 'hand', 'laser', 'frame', 'image', 'embeddable'].includes(now.activeTool.type)) api.setActiveTool({ type: 'freedraw' })
+}
+function step(by) {
+  const keys = Object.keys(WIDTHS), next = keys[keys.indexOf(state().currentItemStrokeWidthKey) + by]
+  if (next) scene(undefined, Capture.EVENTUALLY, { currentItemStrokeWidthKey: next })
+}
+
+const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
+const undo = () => press('z', 'KeyZ'), redo = () => press('z', 'KeyZ', { shiftKey: true })
+const clear = () => scene(all().map(e => e.isDeleted ? e : newElementWith(e, { isDeleted: true })), Capture.IMMEDIATELY)
+const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { name: 'imageExport' } })
+
+// Doodle's own keys come before Excalidraw's, except while typing or in a dialog or menu.
+window.addEventListener('keydown', e => {
+  if (!api || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable=true], .cm-editor') || state().openDialog || document.querySelector('.popover, .Modal')) return
+  const bare = !e.metaKey && !e.ctrlKey && !e.altKey
+  const act = bare && !e.shiftKey && { 1: () => pick(PENS.black), 2: () => pick(PENS.red), 3: () => pick(PENS.blue), 4: () => pick(PENS.green),
+    '[': () => step(-1), ']': () => step(1), Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
+    || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
+    || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear }[e.key]
+  if (!act) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  act()
+}, true)
+
+// What you last drew with stays for next time.
+const KEPT = /^currentItem|^(gridModeEnabled|objectsSnapModeEnabled|zenModeEnabled|colorTopPicks|fontTopPicks)$/
+let kept = localStorage.getItem('style') ?? '{}'
+function remember(now) {
+  const text = JSON.stringify(Object.fromEntries(Object.entries(now).filter(([k]) => KEPT.test(k))))
+  if (text !== kept) {
+    localStorage.setItem('style', kept = text)
+    if (phone.on) toPhone({ t: 'style', ...style() })
+  }
+}
+
+// MARK: The phone. It draws in page coordinates and shows pen lines itself; everything else is a picture under them.
+
+const phone = { on: false, known: new Map(), next: 1, live: null, flat: [], gone: null, mine: null, under: '', version: '' }
+const toPhone = m => tell('phone', { m })
+const shown = color => dark ? applyDarkModeFilter(color) : color
+const isInk = e => e.type === 'freedraw' && e.backgroundColor === 'transparent' && e.opacity === 100 && !e.isDeleted
+
+function style() {
+  const now = state(), color = now.currentItemStrokeColor
+  const name = now.activeTool.type === 'eraser' ? 'eraser' : Object.keys(PENS).find(k => PENS[k] === color) ?? color
+  const colors = Object.fromEntries(Object.entries({ ...PENS, [name]: PENS[name] ?? color, eraser: paper() }).map(([k, c]) => [k, shown(c)]))
+  return { colors, dark, ink: name, width: WIDTHS[now.currentItemStrokeWidthKey] ?? 1.2, sizes: Object.values(WIDTHS) }
+}
+function wire(e) {
+  const id = phone.known.get(e.id)?.id ?? phone.next++, [x0, y0, x1, y1] = getCommonBounds([e])
+  phone.known.set(e.id, { id, v: e.version })
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, c = Math.cos(e.angle), s = Math.sin(e.angle)
+  return { id, i: 'custom', c: shown(e.strokeColor), w: e.strokeWidth * SCALE, p: e.points.flatMap(([px, py]) => {
+    const dx = e.x + px - cx, dy = e.y + py - cy
+    return e.angle ? [round(cx + dx * c - dy * s), round(cy + dx * s + dy * c), 0.5] : [round(e.x + px), round(e.y + py), 0.5]
+  }) }
+}
+function sendScene() {
+  phone.known.clear()
+  toPhone({ t: 'scene', version: phone.version, strokes: api.getSceneElements().filter(isInk).map(wire), ...style() })
+  phone.under = ''
+  sendUnder()
+}
+async function sendUnder() {
+  const rest = api.getSceneElements().filter(e => !isInk(e)), mark = `${dark} ` + rest.map(e => e.id + e.version).join()
+  if (mark === phone.under) return
+  phone.under = mark
+  if (!rest.length) return toPhone({ t: 'under' })
+  const [x, y] = getCommonBounds(rest)
+  const svg = await exportScene({ type: 'svg', data: { elements: rest, files: api.getFiles() }, config: { padding: 8, theme: dark ? 'dark' : 'light', canvasBackgroundColor: false } })
+  if (mark === phone.under) toPhone({ t: 'under', svg: svg.outerHTML.replaceAll('&nbsp;', '&#160;'), x: x - 8, y: y - 8, w: +svg.getAttribute('width'), h: +svg.getAttribute('height') })
+}
+/// Tells the phone only what changed.
+function sync() {
+  if (phone.live || phone.gone) return
+  const now = new Map(api.getSceneElements().filter(isInk).map(e => [e.id, e]))
+  const gone = [...phone.known].filter(([id, k]) => now.get(id)?.version !== k.v)
+  if (gone.length) toPhone({ t: 'gone', ids: gone.map(([, k]) => k.id) })
+  for (const [id] of gone) phone.known.delete(id)
+  for (const e of now.values()) if (!phone.known.has(e.id)) toPhone({ t: 'add', stroke: wire(e), mine: e.id === phone.mine })
+  phone.mine = null
+  clearTimeout(phone.timer)
+  phone.timer = setTimeout(sendUnder, 200)
+}
+const put = (e, capture) => scene([...all().filter(o => o.id !== e.id), e], capture)
+
+function heard(m) {
+  switch (m.t) {
+    case 'begin':
+      if (m.ink === 'eraser') { phone.gone = []; return }
+      phone.flat = [...m.p]
+      phone.live = ink(m.p, PENS[m.ink] ?? m.ink, m.w ?? 1.2)
+      return put(phone.live, Capture.EVENTUALLY)
+    case 'move': {
+      if (!phone.live) return
+      phone.flat.push(...m.p)
+      const points = pairs(phone.flat.concat(m.q?.length === 3 ? m.q : []), phone.live.x, phone.live.y)
+      return put(phone.live = newElementWith(phone.live, { points, ...box(points) }), Capture.EVENTUALLY)
+    }
+    case 'erase': {
+      const ids = new Set(m.ids), hit = new Set([...phone.known].filter(([, k]) => ids.has(k.id)).map(([id]) => id))
+      if (!phone.gone || !hit.size) return
+      phone.gone.push(...api.getSceneElements().filter(e => hit.has(e.id)))
+      for (const id of hit) phone.known.delete(id)
+      return scene(all().map(e => hit.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), Capture.EVENTUALLY)
+    }
+    case 'end':
+      if (phone.live) {
+        const points = pairs(phone.flat, phone.live.x, phone.live.y)
+        if (points.length === 1) points.push([0.0001, 0.0001])
+        const done = newElementWith(phone.live, { points, ...box(points) })
+        phone.mine = done.id
+        phone.live = phone.gone = null
+        put(done, Capture.IMMEDIATELY)
+      } else if (phone.gone) {
+        const gone = new Set(phone.gone.map(e => e.id))
+        phone.gone = null
+        // Back and gone again in one go, so one undo brings all of them back.
+        scene(all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: false }) : e), Capture.NEVER)
+        scene(all().map(e => gone.has(e.id) ? newElementWith(e, { isDeleted: true }) : e), Capture.IMMEDIATELY)
+      }
+      return
+    case 'cancel':
+      if (phone.live) { const id = phone.live.id; phone.live = null; scene(all().filter(e => e.id !== id), Capture.EVENTUALLY) }
+      if (phone.gone) {
+        const back = new Set(phone.gone.map(e => e.id))
+        phone.gone = null
+        scene(all().map(e => back.has(e.id) ? newElementWith(e, { isDeleted: false }) : e), Capture.EVENTUALLY)
+      }
+      return
+    case 'ink': return m.ink === 'eraser' ? api.setActiveTool({ type: 'eraser' }) : pick(PENS[m.ink] ?? m.ink)
+    case 'width': {
+      const key = Object.keys(WIDTHS).find(k => WIDTHS[k] === m.width)
+      if (key) scene(undefined, Capture.EVENTUALLY, { currentItemStrokeWidthKey: key })
+      return
+    }
+    case 'undo': return undo()
+  }
+}
+
+// MARK: The editor
+
+let ui = { theme: 'light', choice: 'system', trackpad: false, phone: false, lag: '' }
+/// From the app: light or dark, and which of its inputs are on.
+function status(now) {
+  ui = { ...ui, ...now }
+  const turned = dark !== (ui.theme === 'dark')
+  dark = ui.theme === 'dark'
+  document.documentElement.style.setProperty('--paper', shown('#ffffff'))
+  const joined = ui.phone && !phone.on
+  phone.on = ui.phone
+  update(ui)
+  if (turned && phone.on && !joined) sendScene()
+}
+
+const library = {
+  load: () => fetch('/library.json').then(r => r.ok ? r.json() : null).catch(() => null),
+  save: ({ libraryItems }) => { tell('library', { text: JSON.stringify({ libraryItems }) }) },
+}
+const icon = d => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+
+function Page() {
+  const [now, set] = useState(ui), [ready, setReady] = useState(null)
+  update = set
+  useHandleLibrary({ excalidrawAPI: ready, adapter: library })
+  const { DefaultItems: Item } = MainMenu
+  return <Excalidraw
+    theme={now.theme} autoFocus handleKeyboardGlobally libraryReturnUrl="doodle://library" aiEnabled={false}
+    initialData={{ appState: { ...JSON.parse(kept), activeTool: { type: 'freedraw' } } }}
+    onExcalidrawAPI={a => { api = a; window.excalidraw = a }}
+    onInitialize={a => { setReady(a); tell('ready') }}
+    onChange={changed}
+    onScrollChange={(x, y, zoom) => tell('view', { x, y, zoom: zoom.value })}
+    UIOptions={{ canvasActions: { toggleTheme: true, saveToActiveFile: false } }}
+    renderTopRightUI={() => <div className="inputs">
+      <button type="button" title="Draw on the trackpad (Shift+T)" aria-label="Draw on the trackpad" aria-pressed={now.trackpad} onClick={() => tell('trackpad')}>
+        {icon(<><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M8 15c2-6 4 2 8-6" /></>)}</button>
+      <button type="button" title={now.phone ? `Phone connected${now.lag ? ': ' + now.lag : ''}` : 'Draw on your phone'} aria-label="Draw on your phone" aria-pressed={now.phone}
+        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); tell('code', { x: r.x, y: r.y, w: r.width, h: r.height }) }}>
+        {icon(<><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>)}</button>
+    </div>}>
+    <MainMenu>
+      <Item.LoadScene /><Item.Export /><Item.SaveAsImage /><Item.CommandPalette /><Item.SearchMenu /><Item.Help /><Item.ClearCanvas />
+      <MainMenu.Separator />
+      <Item.Preferences />
+      <Item.ToggleTheme allowSystemTheme theme={now.choice} onSelect={choice => tell('theme', { choice })} />
+      <Item.ChangeCanvasBackground />
+    </MainMenu>
+    <CommandPalette />
+  </Excalidraw>
+}
+
+window.doodle = {
+  open, flush, status, eraser, undo, redo, clear, exportImage, heard,
+  scene: v => { phone.version = v; sendScene() },
+  library: hash => { location.hash = hash },
+}
+createRoot(document.getElementById('root')).render(<Page />)

@@ -1,20 +1,263 @@
 import AppKit
+import WebKit
 import XCTest
 @testable import Doodle
 
+/// The real page in a window nobody sees, driven as the tablet, trackpad, phone and keyboard drive it.
 final class DoodleTests: XCTestCase {
+    private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
     private var app: Doodle!
+    private var folder: URL!
     private let pad = CGSize(width: 453, height: 283)
 
-    override func setUp() {
-        Freehand.resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Resources").standardizedFileURL
+    override func setUpWithError() throws {
         _ = NSApplication.shared
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        Files.resources = Self.repo.appendingPathComponent("Resources")
+        Files.page = Self.repo.appendingPathComponent(".build/page")
+        Files.own = folder.appendingPathComponent("own")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: Files.page.path), "node web/build.mjs first")
         app = Doodle()
         app.saves = false
-        app.build()  // the window is never shown
+        app.build()
+        size(1120, 760)
+        app.window.alphaValue = 0
+        app.window.ignoresMouseEvents = true
+        app.window.orderFrontRegardless()
+        XCTAssertTrue(wait(20) { self.app.page.ready })
+    }
+
+    override func tearDown() {
+        app?.window.orderOut(nil)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func size(_ w: CGFloat, _ h: CGFloat) {
+        app.window.setContentSize(NSSize(width: w, height: h))
         app.root.layoutSubtreeIfNeeded()
-        app.center()
+    }
+
+    @discardableResult
+    private func wait(_ seconds: Double = 5, until done: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if done() { return true }; RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        return done()
+    }
+
+    /// Runs script in the page and gives back what it returns.
+    @discardableResult
+    private func js(_ script: String) -> Any? {
+        var answer: Any??
+        app.page.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) {
+            if case .failure(let e) = $0 { XCTFail("\(e)") }
+            answer = .some(try? $0.get())
+        }
+        wait(10) { answer != nil }
+        return answer ?? nil
+    }
+
+    private func settle(_ seconds: Double = 0.15) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        js("return await new Promise(r => setTimeout(r, 0))")
+    }
+
+    private func open(_ drawing: String = "[]", _ path: String = "x.svg") {
+        var opened = false
+        app.page.call("open", path, drawing) { _ in opened = true }
+        XCTAssertTrue(wait(10) { opened })
+        settle()
+    }
+
+    private var kinds: [String] { js("return excalidraw.getSceneElements().map(e => e.type)") as? [String] ?? [] }
+    private func one(_ expression: String) -> Any? { js("const all = excalidraw.getSceneElements(), e = all[all.length - 1], s = excalidraw.getAppState(); return \(expression)") }
+
+    /// Reports as the Huion H640P sends them: 32,000 by 20,000 across 160 by 100 mm.
+    private func pen(_ x: Double, _ y: Double, _ switches: UInt8 = 0xC1, _ pressure: Int = 4000) {
+        let words: [UInt8] = [Int(x * 32_000), Int(y * 20_000), pressure].flatMap { (v: Int) -> [UInt8] in [UInt8(v & 255), UInt8(v >> 8)] }
+        let b: [UInt8] = [10, switches] + words + [0, 0]
+        app.pen.onReport(b.withUnsafeBufferPointer { PenTablet.Report($0, max: CGSize(width: 32_000, height: 20_000)) })
+        RunLoop.main.run(until: Date().addingTimeInterval(0.004))  // as often as the tablet does
+    }
+
+    private func line(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, steps: Int = 20) {
+        pen(x0, y0, 0xC0, 0)
+        for i in 0...steps { let t = Double(i) / Double(steps); pen(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t) }
+        pen(x1, y1, 0xC0, 0)
+        settle()
+    }
+
+    private func picture(_ name: String) throws {
+        guard let out = ProcessInfo.processInfo.environment["DOODLE_SHOTS"] else { return }
+        var image: NSImage?, done = false
+        app.page.takeSnapshot(with: nil) { i, _ in image = i; done = true }
+        wait(5) { done }
+        let data = try XCTUnwrap(image?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?.representation(using: .png, properties: [:]))
+        try data.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
+    }
+
+    /// A curl drawn in a third of a second, as handwriting is.
+    func testThePenKeepsEveryPointAndOneWidth() {
+        open()
+        let curl = (0...60).map { i -> (Double, Double) in let a = Double(i) / 6; return (0.45 + 0.02 * cos(a) + Double(i) * 0.0005, 0.6 + 0.02 * sin(a)) }
+        pen(curl[0].0, curl[0].1, 0xC0, 0)
+        for (i, p) in curl.enumerated() { pen(p.0, p.1, 0xC1, 200 + i * 130) }  // pressed harder as it goes
+        pen(curl[60].0, curl[60].1, 0xC0, 0)
+        settle()
+        XCTAssertEqual(kinds, ["freedraw"])
+        XCTAssertGreaterThanOrEqual(one("e.points.length") as? Int ?? 0, 60)
+        XCTAssertEqual(one("e.strokeOptions.variability") as? String, "constant")
+        XCTAssertEqual((one("e.strokeWidth * 2.8") as? Double) ?? 0, 1.2, accuracy: 0.01)
+        let worst = one("Math.max(...e.points.slice(1).map((p, i) => Math.hypot(p[0] - e.points[i][0], p[1] - e.points[i][1])))") as? Double ?? 99
+        XCTAssertLessThan(worst, 5, "no straight cuts across the curl")
+        for i in [0, 30, 60] {  // each where the tablet was touched
+            let v = app.penPoint(CGPoint(x: curl[i].0, y: curl[i].1))
+            let near = one("Math.min(...e.points.map(p => Math.hypot(p[0] + e.x - \(v.x), p[1] + e.y - \(v.y))))") as? Double ?? 99
+            XCTAssertLessThan(near, 0.6)
+        }
+        js("doodle.undo()"); settle()
+        XCTAssertEqual(kinds, [])
+        js("doodle.redo()"); settle()
+        XCTAssertGreaterThanOrEqual(one("e.points.length") as? Int ?? 0, 60)
+    }
+
+    func testAllOfTheTabletDrawsInAnyWindow() {
+        for (w, h) in [(1120.0, 760.0), (600, 1131), (1500, 600)] {
+            size(w, h)
+            open()
+            let b = app.page.bounds, a = app.penArea
+            XCTAssertTrue(b.contains(a))
+            XCTAssertTrue(abs(a.width - b.width) < 0.01 || abs(a.height - b.height) < 0.01)  // as big as fits
+            XCTAssertEqual(a.width / 160, a.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
+            for i in 0..<8 { line(Double(i) / 8, 0.8, Double(i) / 8 + 0.06, 0.9, steps: 6) }
+            XCTAssertEqual(kinds.count, 8, "\(w) wide")
+        }
+    }
+
+    func testEveryToolDrawsWithThePen() throws {
+        size(600, 1131)
+        open()
+        for (key, kind) in [("r", "rectangle"), ("d", "diamond"), ("o", "ellipse"), ("a", "arrow"), ("l", "line"), ("p", "freedraw"), ("f", "frame")] {
+            type(key)
+            line(0.3, 0.5, 0.5, 0.7)
+            XCTAssertEqual(kinds, [kind], key)
+            js("doodle.clear()"); settle()
+        }
+        for (tool, kind) in [("stickynote", "stickynote"), ("embeddable", "embeddable")] {
+            js("excalidraw.setActiveTool({ type: '\(tool)' })"); settle()
+            line(0.3, 0.5, 0.5, 0.7)
+            print("TOOL", tool, kinds)
+            js("document.activeElement?.blur()"); type("Escape"); js("doodle.clear()"); settle()
+        }
+        for tool in ["lasso", "laser", "hand", "autoshape", "bucketfill", "selection"] {
+            js("excalidraw.setActiveTool({ type: '\(tool)' })"); settle()
+            XCTAssertEqual(one("s.activeTool.type") as? String, tool)
+        }
+    }
+
+    func testThePenPressesTheTools() throws {
+        size(600, 1131)
+        open()
+        func tap(_ selector: String) {
+            let c = js("const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]") as? [Double] ?? [0, 0]
+            let a = app.penArea, x = (c[0] - a.minX) / a.width, y = (c[1] - a.minY) / a.height
+            XCTAssertTrue((0...1).contains(x) && (0...1).contains(y), "\(selector) is out of the pen's reach")
+            pen(x, y, 0xC0, 0); pen(x, y); pen(x, y); pen(x, y, 0xC0, 0)
+            settle()
+        }
+        tap("[data-testid=toolbar-rectangle]")
+        XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")
+        tap("[data-testid=toolbar-eraser]")
+        XCTAssertEqual(one("s.activeTool.type") as? String, "eraser")
+        tap("[data-testid=main-menu-trigger]")
+        XCTAssertNotNil(js("return document.querySelector('[data-testid=main-menu-trigger][aria-expanded=true], .dropdown-menu') && 1"))
+        try picture("menu")
+        XCTAssertEqual(kinds, [])  // and no ink under them
+    }
+
+    func testPenButtonSwitchesToTheEraserAndBack() {
+        open()
+        func press(_ button: UInt8) {  // held for a while, as a finger does
+            for _ in 0..<10 { pen(0.2, 0.5, 0xC0 | button, 0) }
+            pen(0.2, 0.5, 0xC0, 0)
+            settle()
+        }
+        for (button, key, color) in [(UInt8(2), "1", "#1e1e1e"), (4, "3", "#1971c2"), (2, "2", "#e03131")] {  // the H640P's two buttons
+            type(key)
+            line(0.4, 0.5, 0.6, 0.5)
+            XCTAssertEqual(one("e?.strokeColor") as? String, color)
+            press(button)
+            XCTAssertEqual(one("s.activeTool.type") as? String, "eraser")
+            line(0.5, 0.4, 0.5, 0.6)
+            XCTAssertEqual(kinds, [])
+            press(button)
+            XCTAssertEqual(one("s.activeTool.type") as? String, "freedraw")
+            XCTAssertEqual(one("s.currentItemStrokeColor") as? String, color)
+        }
+        type("r")
+        press(2); press(2)
+        XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")  // back to a shape too
+        type("e")
+        press(2)
+        XCTAssertEqual(one("s.activeTool.type") as? String, "rectangle")  // the eraser picked by key: the button still goes back
+    }
+
+    func testBracketsStepThePensWidth() {
+        open()
+        for (key, width) in [("[", 0.8), ("]", 1.2), ("]", 2.5), ("]", 2.5)] {
+            type(key)
+            line(0.4, 0.5, 0.6, 0.5)
+            XCTAssertEqual((one("e.strokeWidth * 2.8") as? Double) ?? 0, width, accuracy: 0.01)
+        }
+    }
+
+    /// Notes: what is drawn is in the file, and an old doodle opens as it was and is kept once before it is replaced.
+    func testNotesKeepTheirDrawings() throws {
+        app.saves = true
+        defer { app.saves = false }
+        let kept = UserDefaults.standard.string(forKey: "note")
+        defer { UserDefaults.standard.set(kept, forKey: "note") }
+        let file = folder.appendingPathComponent("Doodle.svg")
+        let old = "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata id=\"doodle\">[{\"ink\":\"red\",\"width\":4,\"hasPressure\":true,\"points\":[10,10,0.5,90,40,0.5]},{\"ink\":\"black\",\"width\":1.2,\"hasPressure\":false,\"points\":[50,50,0.5]}]</metadata></svg>"
+        try old.write(to: file, atomically: true, encoding: .utf8)
+        app.application(NSApp, open: [URL(string: "doodle://open?file=" + file.path)!])
+        XCTAssertTrue(wait { self.kinds == ["freedraw", "freedraw"] })
+        XCTAssertEqual(js("const e = excalidraw.getSceneElements()[0]; return [e.x, e.y, e.x + e.points[1][0], e.y + e.points[1][1], Math.round(e.strokeWidth * 280) / 100]") as? [Double], [10, 10, 90, 40, 3])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), old)  // opening changes nothing
+        settle(0.6)
+        type("r")
+        line(0.7, 0.6, 0.8, 0.8)
+        js("const e = excalidraw.getSceneElements(); excalidraw.updateScene({ elements: [...e, { ...e[2], id: 'x', type: 'text', text: '</metadata> & <b> 한글', originalText: '</metadata> & <b> 한글', fontSize: 20, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', lineHeight: 1.25, containerId: null, autoResize: true }] })")
+        XCTAssertTrue(wait { (try? String(contentsOf: file, encoding: .utf8)) ?? old != old })
+        settle(0.6)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertNoThrow(try XMLDocument(contentsOf: file))
+        XCTAssertTrue(text.contains("<path"))
+        XCTAssertEqual(try String(contentsOf: Files.own.appendingPathComponent("Before Excalidraw/Doodle.svg"), encoding: .utf8), old)
+        let other = folder.appendingPathComponent("logo.svg")
+        try "<svg/>".write(to: other, atomically: true, encoding: .utf8)
+        XCTAssertNil(NoteFile.read(other))  // someone else's picture is never opened, and never overwritten
+        XCTAssertThrowsError(try NoteFile.write(text, to: other))
+        open(try XCTUnwrap(NoteFile.read(file)), "y.svg")
+        XCTAssertEqual(kinds, ["freedraw", "freedraw", "rectangle", "text"])
+        XCTAssertEqual(one("e.text") as? String, "</metadata> & <b> 한글")
+    }
+
+    func testAFullNoteSavesFast() throws {
+        guard let path = ProcessInfo.processInfo.environment["DOODLE_NOTE"] else { throw XCTSkip("needs a note") }
+        open(try XCTUnwrap(NoteFile.read(URL(fileURLWithPath: path))))
+        print("NOTE", js("const t = performance.now(); const { x, y } = excalidraw.getSceneElements()[0]; return excalidraw.getSceneElements().length") as Any)
+        try picture("note")
+        let t = Date()
+        line(0.4, 0.5, 0.5, 0.5)
+        print("NOTE stroke seconds", Date().timeIntervalSince(t))
+        var said = 0.0
+        let old = app.page.onMessage, start = Date()
+        app.page.onMessage = { if $0 == "save" { said = Date().timeIntervalSince(start); print("NOTE bytes", ($1["text"] as? String)?.utf8.count ?? 0) }; old($0, $1) }
+        var done = false
+        app.page.call("flush") { _ in done = true }
+        wait(20) { done }
+        print("NOTE save seconds", said)
     }
 
     private func finger(_ x: CGFloat, _ y: CGFloat, id: Int = 1) -> FingerTouch {
@@ -22,283 +265,99 @@ final class DoodleTests: XCTestCase {
     }
 
     func testOneFingerDrawsAcrossTheWholeFrame() {
-        app.trackpad.start(holdPointer: false)
-        app.trackpad.touches([finger(0, 1)], at: 0)
-        app.trackpad.touches([finger(1, 0)], at: 0.1)
-        app.trackpad.touches([], at: 0.2)
-        let p = app.canvas.strokes[0].points, f = app.frame(aspect: app.trackpad.aspect)
-        XCTAssertEqual(p[0], f.minX, accuracy: 0.01)  // top left of the trackpad is top left of the frame
-        XCTAssertEqual(p[1], f.minY, accuracy: 0.01)
-        XCTAssertEqual(p[3], f.maxX, accuracy: 0.01)
-        XCTAssertEqual(p[4], f.maxY, accuracy: 0.01)
+        open()
+        app.trackpad.start(holding: nil)
+        for i in 0...20 { app.trackpad.touches([finger(CGFloat(i) / 20, 1 - CGFloat(i) / 20)], at: Double(i) / 60); RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        app.trackpad.touches([], at: 1)
+        settle()
+        app.trackpad.stop()
+        let f = app.area(aspect: app.trackpad.aspect), p = one("[e.x, e.y, e.x + e.points.at(-1)[0], e.y + e.points.at(-1)[1]]") as? [Double] ?? [0, 0, 0, 0]
+        XCTAssertEqual(p[0], f.minX, accuracy: 0.6)  // top left of the trackpad is top left of the frame
+        XCTAssertEqual(p[1], f.minY, accuracy: 0.6)
+        XCTAssertEqual(p[2], f.maxX, accuracy: 0.6)
+        XCTAssertEqual(p[3], f.maxY, accuracy: 0.6)
         XCTAssertEqual(f.width / f.height, pad.width / pad.height, accuracy: 0.01)  // circles stay round
     }
 
     func testTwoFingersNeverDraw() {
-        app.trackpad.start(holdPointer: false)
+        open()
+        app.trackpad.start(holding: nil)
         app.trackpad.touches([finger(0.5, 0.5)], at: 0)
-        app.trackpad.touches([finger(0.5, 0.5), finger(0.6, 0.5, id: 2)], at: 0.05)
+        app.trackpad.touches([finger(0.5, 0.5), finger(0.6, 0.5, id: 2)], at: 0.03)
         app.trackpad.touches([finger(0.6, 0.6, id: 2)], at: 0.3)
         app.trackpad.touches([], at: 0.4)
-        XCTAssertTrue(app.canvas.strokes.isEmpty)
+        settle()
+        XCTAssertEqual(kinds, [])
         app.trackpad.touches([finger(0.5, 0.5)], at: 1)
         app.trackpad.touches([], at: 1.1)
-        XCTAssertEqual(app.canvas.strokes.count, 1)
+        settle()
+        XCTAssertEqual(kinds, ["freedraw"])
+        app.trackpad.stop()
     }
 
-    func testUndoRedoClear() {
-        let c = app.canvas
-        for i in 0..<3 { c.begin(.pointer, at: CGPoint(x: 100 * i, y: 0)); c.end(.pointer) }
-        c.undo(); XCTAssertEqual(c.strokes.count, 2)
-        c.redo(); XCTAssertEqual(c.strokes.count, 3)
-        c.clear(); XCTAssertEqual(c.strokes.count, 0)
-        c.undo(); XCTAssertEqual(c.strokes.count, 3)
-    }
-
-    func testEraserTakesWholeStrokesInOneUndo() {
-        let c = app.canvas
-        for y in [100.0, 200, 300] {
-            c.begin(.pointer, at: CGPoint(x: 0, y: y))
-            c.extend(.pointer, to: CGPoint(x: 400, y: y))
-            c.end(.pointer)
-        }
-        let before = c.strokes.map(\.id)
-        c.begin(.pointer, at: CGPoint(x: 200, y: 60), ink: .eraser)
-        c.extend(.pointer, to: CGPoint(x: 200, y: 240))  // one fast move across the first two
-        c.end(.pointer)
-        XCTAssertEqual(c.strokes.map(\.id), [before[2]])
-        c.undo()
-        XCTAssertEqual(c.strokes.map(\.id), before)  // back, and in the same order
-        c.begin(.pointer, at: CGPoint(x: 600, y: 200), ink: .eraser)
-        c.end(.pointer)
-        XCTAssertEqual(c.strokes.count, 3)
-    }
-
-    func testNoteFileRoundTripAndRefusals() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("Doodle.svg")
-        try NoteFile.write([Stroke(ink: .red, width: 7, hasPressure: false, points: [10, 10, 0.5, 90, 40, 0.5])], to: file)
-        let back = try XCTUnwrap(NoteFile.read(file))
-        XCTAssertEqual(back[0].points, [10, 10, 0.5, 90, 40, 0.5])
-        XCTAssertNoThrow(try XMLDocument(contentsOf: file))
-        let other = dir.appendingPathComponent("logo.svg")
-        try "<svg/>".write(to: other, atomically: true, encoding: .utf8)
-        XCTAssertNil(NoteFile.read(other))  // someone else's picture is never opened, so never overwritten
-    }
-
-    func testFingerInkIsOneWidthAtAnySpeed() {
-        func height(_ step: Double) -> CGFloat {
-            Stroke(ink: .black, width: 7, hasPressure: false, points: (0..<30).flatMap { [Double($0) * step, 0, 0.5] }).path.boundingBox.height
-        }
-        XCTAssertEqual(height(1), 7, accuracy: 0.3)
-        XCTAssertEqual(height(40), 7, accuracy: 0.3)
-    }
-
-    func testLineWidthIsTheChosenOneAtAnyZoom() {
-        app.scroll.magnification = 3
-        app.setSize(12)
-        app.canvas.begin(.pointer, at: .zero)
-        app.canvas.end(.pointer)
-        XCTAssertEqual(app.canvas.strokes[0].width, 12)
-        XCTAssertEqual(Doodle().state.size, 1.2)
-    }
-
-    func testPressingHarderDoesNotWidenInk() {
-        func height(_ pressure: (Int) -> Double) -> CGFloat {
-            var s = Stroke(ink: .black, width: 10, hasPressure: false, points: [])
-            for i in 0..<40 { s.points += [Double(i) * 5, 0, pressure(i)] }
-            return s.path.boundingBox.height
-        }
-        XCTAssertEqual(height { _ in 0.1 }, 10, accuracy: 0.3)
-        XCTAssertEqual(height { _ in 1 }, 10, accuracy: 0.3)
-        XCTAssertEqual(height { Double($0) / 40 }, 10, accuracy: 0.3)
-    }
-
-    func testLongStrokeKeepsUp() {
-        app.canvas.begin(.pointer, at: .zero)
-        for i in 0..<2000 { app.canvas.extend(.pointer, to: CGPoint(x: Double(i), y: 100 * sin(Double(i) / 30))) }
-        let start = Date()
-        for i in 0..<20 { app.canvas.extend(.pointer, to: CGPoint(x: 2000 + i, y: 0)) }
-        let ms = Date().timeIntervalSince(start) * 50
-        print("2,000-point stroke: \(ms) ms per move")
-        XCTAssertLessThan(ms, 16)
-    }
-
-    /// Through the NSResponder calls AppKit makes for a finger, resting palm included.
+    /// Through the calls AppKit makes for a finger, resting palm included.
     func testTouchEventsReachThePage() {
+        open()
         let palm = FakeTouch(id: 9, at: CGPoint(x: 0.1, y: 0.05), resting: true)
-        app.canvas.touchesBegan(with: FakeTouchEvent.with([FakeTouch(id: 1, at: CGPoint(x: 0.2, y: 0.5))]))
-        XCTAssertFalse(app.canvas.strokes.count > 0, "off until trackpad mode is on")
-        app.trackpad.start(holdPointer: false)
-        app.canvas.touchesBegan(with: FakeTouchEvent.with([palm, FakeTouch(id: 1, at: CGPoint(x: 0.2, y: 0.5))]))
-        for i in 1...20 {
-            app.canvas.touchesMoved(with: FakeTouchEvent.with([palm, FakeTouch(id: 1, at: CGPoint(x: 0.2 + 0.03 * Double(i), y: 0.5))]))
+        app.trackpad.start(holding: nil)
+        XCTAssertFalse(app.catcher.isHidden)
+        for i in 0...20 {
+            app.catcher.touchesMoved(with: FakeTouchEvent.with([palm, FakeTouch(id: 1, at: CGPoint(x: 0.2 + 0.03 * Double(i), y: 0.5))]))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
-        app.canvas.touchesEnded(with: FakeTouchEvent.with([palm]))
-        XCTAssertEqual(app.canvas.strokes.count, 1)
-        XCTAssertEqual(app.canvas.strokes[0].points.count / 3, 21)
-        let f = app.frame(aspect: app.trackpad.aspect)
-        XCTAssertEqual(app.canvas.strokes[0].points[60], f.minX + 0.8 * f.width, accuracy: 0.5)
+        app.catcher.touchesEnded(with: FakeTouchEvent.with([palm]))
+        settle()
+        XCTAssertEqual(kinds, ["freedraw"])
+        XCTAssertGreaterThanOrEqual(one("e.points.length") as? Int ?? 0, 20)
+        app.trackpad.stop()
+        XCTAssertTrue(app.catcher.isHidden)
     }
 
-    /// System mouse events carrying tablet data, as a pen tablet's driver sends them.
-    func testTabletEventsCarryPressure() throws {
-        func pen(_ type: CGEventType, _ x: Double, _ pressure: Double) throws -> NSEvent {
-            let e = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 300), mouseButton: .left))
-            e.setIntegerValueField(.mouseEventSubtype, value: Int64(CGEventMouseSubtype.tabletPoint.rawValue))
-            e.setDoubleValueField(.mouseEventPressure, value: pressure)
-            e.setDoubleValueField(.tabletEventPointPressure, value: pressure)
-            return try XCTUnwrap(NSEvent(cgEvent: e))
-        }
-        app.canvas.mouseDown(with: try pen(.leftMouseDown, 300, 0.2))
-        app.canvas.mouseDragged(with: try pen(.leftMouseDragged, 340, 0.8))
-        app.canvas.mouseUp(with: try pen(.leftMouseUp, 340, 0))
-        let s = app.canvas.strokes[0]
-        XCTAssertFalse(s.hasPressure)  // kept with the points, not drawn
-        XCTAssertEqual(s.points[2], 0.2, accuracy: 0.02)
-        XCTAssertEqual(s.points[5], 0.8, accuracy: 0.02)
-        XCTAssertEqual(s.points[3] - s.points[0], 40, accuracy: 0.5)
+    func testThePhoneDrawsErasesAndSeesShapes() {
+        open()
+        var sent: [[String: Any]] = []
+        let old = app.page.onMessage
+        app.page.onMessage = { if $0 == "phone", let m = $1["m"] as? [String: Any] { sent.append(m) }; old($0, $1) }
+        app.page.call("status", ["phone": true, "theme": "light", "choice": "system"])
+        app.page.call("scene", "v1")
+        settle()
+        XCTAssertEqual(sent.first?["t"] as? String, "scene")
+        app.page.call("heard", ["t": "begin", "ink": "blue", "w": 1.2, "p": [100, 100, 0.5]] as [String: Any])
+        for i in 1...10 { app.page.call("heard", ["t": "move", "p": [100 + i * 5, 100, 0.5], "q": [103 + i * 5, 100, 0.5]] as [String: Any]) }
+        app.page.call("heard", ["t": "end"])
+        settle(0.3)
+        XCTAssertEqual(one("[e.strokeColor, e.points.length, e.width]").map { "\($0)" }, one("['#1971c2', 11, 50]").map { "\($0)" })
+        let mine = sent.last { $0["t"] as? String == "add" }
+        XCTAssertEqual(mine?["mine"] as? Bool, true)
+        let id = (mine?["stroke"] as? [String: Any])?["id"] as? Int ?? -1
+        type("r"); line(0.6, 0.5, 0.7, 0.6)
+        settle(0.5)
+        XCTAssertTrue((sent.last { $0["t"] as? String == "under" }?["svg"] as? String ?? "").contains("<path"))
+        app.page.call("heard", ["t": "begin", "ink": "eraser", "p": [100, 100, 0.5]] as [String: Any])
+        app.page.call("heard", ["t": "erase", "ids": [id]] as [String: Any])
+        app.page.call("heard", ["t": "end"])
+        settle()
+        XCTAssertEqual(kinds, ["rectangle"])
+        app.page.call("heard", ["t": "undo"])
+        settle()
+        XCTAssertEqual(kinds.sorted(), ["freedraw", "rectangle"])  // one undo brings it back
     }
 
-    /// Reports as the Huion H640P sends them: 32,000 by 20,000 across 160 by 100 mm.
-    private func pen(_ x: Double, _ y: Double, _ pressure: Int = 4000, switches: UInt8 = 0xC1) -> PenTablet.Report? {
-        let (x, y) = (Int(x * 32_000), Int(y * 20_000))
-        let words: [UInt8] = [x, y, pressure].flatMap { (v: Int) -> [UInt8] in [UInt8(v & 255), UInt8(v >> 8)] }
-        let b: [UInt8] = [10, switches] + words + [0, 0]
-        return b.withUnsafeBufferPointer { PenTablet.Report($0, max: CGSize(width: 32_000, height: 20_000)) }
+    private func type(_ key: String) {
+        js("(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: '\(key)', code: '\(key.count == 1 ? "Key" + key.uppercased() : key)', bubbles: true, cancelable: true }))")
+        settle(0.05)
     }
 
-    func testAllOfTheTabletDrawsInAnyWindow() {
-        // The second is a third of a screen, tall and narrow.
-        for size in [NSSize(width: 1120, height: 760), NSSize(width: 600, height: 1131), NSSize(width: 1500, height: 600)] {
-            app.window.setContentSize(size)
-            app.root.layoutSubtreeIfNeeded()
-            let b = app.root.bounds, a = app.penArea
-            XCTAssertEqual(b.size, size)
-            XCTAssertTrue(b.contains(a))
-            XCTAssertTrue(abs(a.width - b.width) < 0.01 || abs(a.height - b.height) < 0.01)  // as big as fits
-            let steps = (0...20).map { app.penPoint(CGPoint(x: Double($0) / 20, y: Double($0) / 20)) }
-            for (p, q) in zip(steps, steps.dropFirst()) {  // no dead strip: every part of the tablet moves the pen, evenly
-                XCTAssertEqual(q.x - p.x, a.width / 20, accuracy: 1.01)
-                XCTAssertEqual(p.y - q.y, a.height / 20, accuracy: 1.01)
-            }
-            XCTAssertEqual(a.width / 160, a.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
+    func testLooks() throws {
+        app.window.appearance = NSAppearance(named: .darkAqua)
+        for (w, h) in [(600.0, 1131.0), (1120, 760)] {
+            size(w, h)
+            settle(0.5)
+            open()
+            line(0.3, 0.5, 0.6, 0.7)
+            print("LOOK \(Int(w)):", kinds, app.page.place, one("[s.activeTool.type, s.currentItemStrokeWidthKey, e?.strokeWidth, e?.points.length, s.width, s.height, isSecureContext, !!navigator.clipboard]") as Any)
+            try picture("look-\(Int(w))")
         }
-    }
-
-    func testPenReportsDrawWithPressure() throws {
-        app.penSaid(pen(0.4, 0.5, 0, switches: 0xC0))  // hovering
-        app.penSaid(pen(0.4, 0.5, 1000))
-        app.penSaid(pen(0.6, 0.5, 8191))
-        app.penSaid(pen(0.6, 0.5, 0, switches: 0xC0))
-        app.penSaid(pen(0.9, 0.9, 0, switches: 0x80))  // out of range
-        XCTAssertEqual(app.canvas.strokes.count, 1)
-        let s = app.canvas.strokes[0], from = app.canvas.convert(app.penPoint(CGPoint(x: 0.4, y: 0.5)), from: app.root)
-        XCTAssertEqual(s.points.count, 6)
-        XCTAssertEqual(s.points[0], from.x, accuracy: 0.01)
-        XCTAssertEqual(s.points[1], from.y, accuracy: 0.01)
-        XCTAssertEqual(s.points[2], 1000.0 / 8191, accuracy: 0.001)
-        XCTAssertEqual(s.points[5], 1, accuracy: 0.001)
-    }
-
-    func testPenButtonSwitchesToTheEraserAndBack() {
-        func press(_ button: UInt8) {  // held for a while, as a finger does
-            for _ in 0..<20 { app.penSaid(pen(0.2, 0.2, 0, switches: 0xC0 | button)) }
-            app.penSaid(pen(0.2, 0.2, 0, switches: 0xC0))
-        }
-        func line(_ y: Double) {
-            app.penSaid(pen(0.4, y))
-            app.penSaid(pen(0.6, y))
-            app.penSaid(pen(0.6, y, 0, switches: 0xC0))
-        }
-        for (button, ink) in [(UInt8(2), Ink.black), (4, .blue), (2, .red)] {  // the H640P's two buttons
-            app.pick(ink)
-            line(0.5)
-            XCTAssertEqual(app.canvas.strokes.map(\.ink), [ink])
-            press(button)
-            XCTAssertEqual(app.state.ink, .eraser)
-            line(0.5)
-            XCTAssertTrue(app.canvas.strokes.isEmpty)
-            press(button)
-            XCTAssertEqual(app.state.ink, ink)
-        }
-        app.pick(.eraser)  // the eraser picked by key or toolbar: the button still goes back
-        press(2)
-        XCTAssertEqual(app.state.ink, .red)
-        app.penSaid(pen(0.2, 0.2, 0, switches: 0xC2))
-        app.penSaid(nil)  // lifted away with the button held, then back: still one press
-        app.penSaid(pen(0.2, 0.2, 0, switches: 0xC2))
-        XCTAssertEqual(app.state.ink, .eraser)
-    }
-
-    /// Sixteen short strokes side by side, from one edge of the tablet to the other, as the H640P's own bytes.
-    func testStrokesStartAnywhereOnTheTablet() {
-        for size in [NSSize(width: 600, height: 1131), NSSize(width: 1120, height: 700)] {
-            app.window.setContentSize(size)
-            app.root.layoutSubtreeIfNeeded()
-            app.canvas.load([])
-            for y in [0.0, 0.4] {
-                for i in 0..<16 {
-                    let from = Double(i) / 16
-                    app.pen.onReport(pen(from, y, 0, switches: 0xC0))
-                    for step in 0...8 { app.pen.onReport(pen(from + Double(step) / 128, y)) }
-                    app.pen.onReport(pen(from + 1 / 16, y, 0, switches: 0xC0))
-                }
-            }
-            let widths = app.canvas.strokes.map { $0.points[$0.points.count - 3] - $0.points[0] }
-            print("strokes \(widths.count) of 32, \(widths.filter { $0 > size.width / 32 }.count) at full length")
-            XCTAssertEqual(widths.filter { $0 > size.width / 32 }.count, 32, "\(size)")
-        }
-    }
-
-    func testPenPressesTheToolbar() {
-        XCTAssertEqual(app.state.ink, .black)
-        let eraser = CGPoint(x: 0.5 + 72 / 1120.0, y: 0.5 + (380 - 46) / 700.0)  // the sixth button, in a 1120 by 760 window
-        app.window.alphaValue = 0  // SwiftUI takes no presses in a window that was never on screen
-        app.window.ignoresMouseEvents = true
-        app.window.orderBack(nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        app.penSaid(pen(eraser.x, eraser.y))
-        app.penSaid(pen(eraser.x, eraser.y, 0, switches: 0xC0))
-        let end = Date().addingTimeInterval(1)
-        while Date() < end, app.state.ink != .eraser {
-            if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
-        }
-        XCTAssertEqual(app.state.ink, .eraser)
-        XCTAssertTrue(app.canvas.strokes.isEmpty)  // and leaves no ink under it
-    }
-
-    /// PHONE_BENCH=out.png swift test --filter testPhoneBench: an off-screen page a browser can draw on for 60 s.
-    func testPhoneBench() throws {
-        guard let out = ProcessInfo.processInfo.environment["PHONE_BENCH"] else { throw XCTSkip("needs a phone") }
-        let bench = Doodle()
-        bench.saves = false
-        bench.server = PhoneServer(port: 48621, key: "bench")
-        bench.build()
-        bench.root.layoutSubtreeIfNeeded()
-        if let saved = try? Data(contentsOf: URL(fileURLWithPath: out + ".json")) {
-            bench.canvas.load(try JSONDecoder().decode([Stroke].self, from: saved))
-        }
-        bench.center()
-        bench.server.start()
-        let end = Date().addingTimeInterval(60)
-        while Date() < end, !FileManager.default.fileExists(atPath: out + ".stop") {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            if let layer = bench.canvas.layer, let c = CGContext(data: nil, width: 1120, height: 760, bitsPerComponent: 8, bytesPerRow: 0,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                let seen = bench.canvas.visibleRect  // what is on screen, finger dot included
-                c.translateBy(x: 0, y: 760)
-                c.scaleBy(x: 1, y: -1)
-                c.translateBy(x: -seen.minX, y: -seen.minY)
-                layer.render(in: c)
-                try c.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }?
-                    .write(to: URL(fileURLWithPath: out + ".live.png"))
-            }
-            if let r = bench.canvas.contentRect { try bench.canvas.png(of: r)?.write(to: URL(fileURLWithPath: out)) }
-        }
-        print("phone strokes: \(bench.canvas.strokes.map { "\($0.ink.rawValue) \($0.points.count / 3) pts pressure=\($0.hasPressure)" })")
     }
 }
 

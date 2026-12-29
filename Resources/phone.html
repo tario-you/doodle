@@ -42,7 +42,7 @@ const g = page.getContext('2d', { alpha: false, desynchronized: true });
 const base = document.createElement('canvas'), bg = base.getContext('2d', { alpha: false });
 let ws, wsHost = location.hostname, strokes = new Map(), colors = {}, dark = false, ink = 'black', view = null;
 let W = 1, H = 1, dpr = 1, live = null, sent = [], erasing = null;
-let width = 1.2;
+let width = 1.2, under = null;  // under: shapes, text and pictures, drawn by the Mac
 // A finger draws, like a pen. While the thumb holds the button it only moves a dot on the Mac, to find the place.
 // Let go, and the next stroke starts at the dot: 'armed' until the finger moves on or lifts.
 let held = false, spot = null, rest = null;
@@ -67,13 +67,14 @@ function add(s) {
   strokes.set(s.id, s);
 }
 function place(ctx) { const z = k() * dpr; ctx.setTransform(z, 0, 0, z, -view.x * z, -view.y * z); }
-function paint(ctx, s, path) { ctx.fillStyle = colors[s.i] || '#1a1a1a'; ctx.fill(path); }
+function paint(ctx, s, path) { ctx.fillStyle = s.c || colors[s.i] || '#1a1a1a'; ctx.fill(path); }
 function drawBase() {
   if (!view) return;
   bg.setTransform(1, 0, 0, 1, 0, 0);
   bg.fillStyle = colors.eraser || '#fff';
   bg.fillRect(0, 0, base.width, base.height);
   place(bg);
+  if (under) bg.drawImage(under.img, under.x, under.y, under.w, under.h);
   const r = view.x + view.w, b = view.y + H / k();
   for (const s of strokes.values()) if (s.box[0] < r && s.box[2] > view.x && s.box[1] < b && s.box[3] > view.y) paint(bg, s, s.path);
   draw();
@@ -150,6 +151,13 @@ function heard(m) {
     case 'add': if (m.mine) sent.shift(); add(m.stroke); break;
     case 'gone': for (const id of m.ids) strokes.delete(id); break;
     case 'style': style(m); break;
+    case 'under': {
+      if (!m.svg) { under = null; break; }
+      const img = new Image(), url = URL.createObjectURL(new Blob([m.svg], { type: 'image/svg+xml' }));
+      img.onload = () => { under = { img, x: m.x, y: m.y, w: m.w, h: m.h }; soon(drawBase); };
+      img.src = url;
+      return;
+    }
     case 'scene':
       if (m.version !== '__VERSION__') return location.reload();
       strokes = new Map(); sent = [];
@@ -162,7 +170,7 @@ function heard(m) {
 }
 function style(m) {
   colors = m.colors; dark = m.dark; ink = m.ink; width = m.width;
-  const dot = w => `<button class="dot" data-width="${w}" aria-label="Line width ${w}" aria-pressed="${w === width}" style="--d:${w}px"><i></i></button>`;
+  const dot = w => `<button class="dot" data-width="${w}" aria-label="Line width ${w}" aria-pressed="${w === width}" style="--d:${w * 2}px"><i></i></button>`;
   sizes.innerHTML = m.sizes.map(dot).join('');
   const s = document.documentElement.style;
   s.setProperty('--paper', colors.eraser);
@@ -180,7 +188,7 @@ function tools() {
   bar.innerHTML = ['black', 'red', 'blue', 'green'].map(i =>
     `<button data-ink="${i}" aria-label="${i}" aria-pressed="${i === ink}" style="--c:${colors[i]}"><i></i></button>`).join('')
     + `<button data-ink="eraser" aria-label="Eraser" aria-pressed="${ink === 'eraser'}">${icon('<path d="M9 19l-4.6-4.6a1.5 1.5 0 010-2.1l8-8a1.5 1.5 0 012.1 0l5.2 5.2a1.5 1.5 0 010 2.1L12.400 19H9zM8.200 8.500l7.300 7.300M12.400 19H20"/>')}</button><hr>`
-    + `<button class="dot" data-sizes aria-label="Line width" style="--d:${width}px"><i></i></button>`
+    + `<button class="dot" data-sizes aria-label="Line width" style="--d:${width * 2}px"><i></i></button>`
     + `<button data-undo aria-label="Undo">${icon('<path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-3"/>')}</button>`;
 }
 bar.addEventListener('click', e => {
