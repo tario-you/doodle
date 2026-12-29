@@ -129,6 +129,8 @@ final class DoodleTests: XCTestCase {
             let b = app.page.bounds, a = app.penArea
             XCTAssertTrue(b.contains(a))
             XCTAssertTrue(abs(a.width - b.width) < 0.01 || abs(a.height - b.height) < 0.01)  // as big as fits
+            XCTAssertEqual(a.midX, b.midX, accuracy: 0.01)
+            XCTAssertEqual(a.midY, b.midY, accuracy: 0.01)  // in the middle both ways
             XCTAssertEqual(a.width / 160, a.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
             for i in 0..<8 { line(Double(i) / 8, 0.8, Double(i) / 8 + 0.06, 0.9, steps: 6) }
             XCTAssertEqual(kinds.count, 8, "\(w) wide")
@@ -157,7 +159,7 @@ final class DoodleTests: XCTestCase {
     }
 
     func testThePenPressesTheTools() throws {
-        size(600, 1131)
+        size(1120, 760)
         open()
         func tap(_ selector: String) {
             let c = js("const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]") as? [Double] ?? [0, 0]
