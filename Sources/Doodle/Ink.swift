@@ -8,8 +8,8 @@ enum Ink: String, Codable, CaseIterable {
 
     var name: String { self == .eraser ? "Eraser" : rawValue.capitalized }
     /// Line widths to choose from, in page units: a line keeps its width at any zoom, on the Mac and the phone.
-    static let sizes: [Double] = [1.5, 2.5, 4, 7]
-    static let defaultSize = 2.5
+    static let sizes: [Double] = [0.8, 1.2, 2.5, 5]
+    static let defaultSize = 1.2
 
     func hex(dark: Bool) -> UInt32 {
         switch self {

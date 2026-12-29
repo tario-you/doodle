@@ -102,7 +102,7 @@ final class DoodleTests: XCTestCase {
         app.canvas.begin(.pointer, at: .zero)
         app.canvas.end(.pointer)
         XCTAssertEqual(app.canvas.strokes[0].width, 12)
-        XCTAssertEqual(Doodle().state.size, 2.5)
+        XCTAssertEqual(Doodle().state.size, 1.2)
     }
 
     func testPressingHarderDoesNotWidenInk() {

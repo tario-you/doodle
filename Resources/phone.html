@@ -42,7 +42,7 @@ const g = page.getContext('2d', { alpha: false, desynchronized: true });
 const base = document.createElement('canvas'), bg = base.getContext('2d', { alpha: false });
 let ws, wsHost = location.hostname, strokes = new Map(), colors = {}, dark = false, ink = 'black', view = null;
 let W = 1, H = 1, dpr = 1, live = null, sent = [], erasing = null;
-let width = 2.5;
+let width = 1.2;
 // A finger draws, like a pen. While the thumb holds the button it only moves a dot on the Mac, to find the place.
 // Let go, and the next stroke starts at the dot: 'armed' until the finger moves on or lifts.
 let held = false, spot = null, rest = null;
