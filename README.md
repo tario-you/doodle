@@ -22,8 +22,9 @@ Each tool shows its key on its button.
 | Key | |
 | --- | --- |
 | 1 to 4 | Black, red, blue, green |
-| P, E | Pen, eraser |
+| B, E | Pen, eraser |
 | V, R, D, O, A, L, T, F, H, K | Select, rectangle, diamond, ellipse, arrow, line, text, frame, hand, laser |
+| U | Straighten handwriting: the selection, or the whole page |
 | [ and ] | Thinner, thicker pen |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘⌫ | Clear the page |

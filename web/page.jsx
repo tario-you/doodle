@@ -4,6 +4,7 @@ import {
   CaptureUpdateAction as Capture, CommandPalette, Excalidraw, MainMenu, applyDarkModeFilter, exportScene, getCommonBounds,
   getSceneVersion, newElementWith, restoreElements, useHandleLibrary,
 } from '@excalidraw/excalidraw'
+import { straighten } from './straighten.js'
 import '@excalidraw/excalidraw/index.css'
 import './doodle.css'
 
@@ -153,6 +154,16 @@ addEventListener('pointermove', e => {
 addEventListener('pointerup', () => { if (raw) refine(); raw = null }, true)
 addEventListener('pointercancel', () => { raw = null }, true)
 
+// The page takes the pen for the mouse. While the mouse's own button is held, the browser hides the pen's lift and touch, and
+// two strokes would be joined by a line; the older mouse events still tell of them.
+let pressed = false
+for (const [type, to] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) addEventListener(type, () => { pressed = to }, true)
+for (const [type, missed, was] of [['mousedown', 'pointerdown', false], ['mouseup', 'pointerup', true]]) addEventListener(type, e => {
+  if (e.button || pressed !== was) return
+  const { clientX, clientY, shiftKey, altKey, metaKey } = e
+  e.target.dispatchEvent(new PointerEvent(missed, { clientX, clientY, shiftKey, altKey, metaKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: was ? 0 : 1, bubbles: true, cancelable: true, composed: true }))
+}, true)
+
 // MARK: Pens
 
 let before = { type: 'freedraw' }  // what the eraser goes back to
@@ -174,6 +185,25 @@ function step(by) {
 }
 
 const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
+/// The selected handwriting, or all of it: level, upright and on its lines. One undo brings it back.
+function tidy() {
+  const chosen = state().selectedElementIds, ink = all().filter(e => e.type === 'freedraw' && !e.isDeleted && !e.locked)
+  const some = ink.some(e => chosen[e.id]) ? ink.filter(e => chosen[e.id]) : ink
+  const moved = straighten(some.map(e => {
+    const cx = e.x + e.width / 2, cy = e.y + e.height / 2, cos = Math.cos(e.angle), sin = Math.sin(e.angle)
+    return { id: e.id, points: e.points.map(([x, y]) => {
+      const dx = e.x + x - cx, dy = e.y + y - cy
+      return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
+    }) }
+  }))
+  if (!moved.size) return api.setToast({ message: 'No handwriting to straighten here', duration: 3000 })
+  scene(all().map(e => {
+    const to = moved.get(e.id)
+    if (!to) return e
+    const [x, y] = to[0], points = to.map(p => [p[0] - x, p[1] - y])
+    return newElementWith(e, { x, y, angle: 0, points, ...box(points) })
+  }), Capture.IMMEDIATELY)
+}
 const undo = () => press('z', 'KeyZ'), redo = () => press('z', 'KeyZ', { shiftKey: true })
 const clear = () => scene(all().map(e => e.isDeleted ? e : newElementWith(e, { isDeleted: true })), Capture.IMMEDIATELY)
 const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { name: 'imageExport' } })
@@ -183,7 +213,7 @@ window.addEventListener('keydown', e => {
   if (!api || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable=true], .cm-editor') || state().openDialog || document.querySelector('.popover, .Modal')) return
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey
   const act = bare && !e.shiftKey && { 1: () => pick(PENS.black), 2: () => pick(PENS.red), 3: () => pick(PENS.blue), 4: () => pick(PENS.green),
-    '[': () => step(-1), ']': () => step(1), Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
+    '[': () => step(-1), ']': () => step(1), u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
     || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
     || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear }[e.key]
   if (!act) return
@@ -361,7 +391,7 @@ function Page() {
 }
 
 window.doodle = {
-  open, flush, status, eraser, undo, redo, clear, exportImage, heard,
+  open, flush, status, eraser, undo, redo, clear, exportImage, heard, tidy,
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
 }

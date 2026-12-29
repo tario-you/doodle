@@ -3,6 +3,8 @@ import WebKit
 import XCTest
 @testable import Doodle
 
+nonisolated(unsafe) private var mouseButtons = 0
+
 /// The real page in a window nobody sees, driven as the tablet, trackpad, phone and keyboard drive it.
 final class DoodleTests: XCTestCase {
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
@@ -21,6 +23,8 @@ final class DoodleTests: XCTestCase {
         app = Doodle()
         app.saves = false
         app.build()
+        app.page.modifiers = { [] }
+        Self.ownMouse
         size(1120, 760)
         app.window.alphaValue = 0
         app.page.setValue(false, forKey: "windowOcclusionDetectionEnabled")  // a page nobody sees is given no frames
@@ -28,6 +32,12 @@ final class DoodleTests: XCTestCase {
         app.window.orderFrontRegardless()
         XCTAssertTrue(wait(20) { self.app.page.ready })
     }
+
+    /// The page asks the Mac which mouse buttons are down. Here it is told, so clicks made while the tests run stay out of them.
+    private static let ownMouse: Void = {
+        let answer: @convention(block) (AnyObject) -> Int = { _ in mouseButtons }
+        method_setImplementation(class_getClassMethod(NSEvent.self, NSSelectorFromString("pressedMouseButtons"))!, imp_implementationWithBlock(answer))
+    }()
 
     override func tearDown() {
         app?.window.orderOut(nil)
@@ -140,7 +150,7 @@ final class DoodleTests: XCTestCase {
     func testEveryToolDrawsWithThePen() throws {
         size(600, 1131)
         open()
-        for (key, kind) in [("r", "rectangle"), ("d", "diamond"), ("o", "ellipse"), ("a", "arrow"), ("l", "line"), ("p", "freedraw"), ("f", "frame")] {
+        for (key, kind) in [("r", "rectangle"), ("d", "diamond"), ("o", "ellipse"), ("a", "arrow"), ("l", "line"), ("b", "freedraw"), ("p", "freedraw"), ("f", "frame")] {
             type(key)
             line(0.3, 0.5, 0.5, 0.7)
             XCTAssertEqual(kinds, [kind], key)
@@ -192,7 +202,7 @@ final class DoodleTests: XCTestCase {
                 """) as? [[String]] ?? []
             print("KEYS", Int(w), shown.map { $0.joined(separator: "=") })
             XCTAssertGreaterThanOrEqual(shown.count, 6)
-            for tool in shown where tool[0] != "lock" {
+            for tool in shown where tool[0] != "lock" && tool[0] != "straighten" {
                 XCTAssertEqual(tool[1].count, 1, "\(tool[0]) shows no key at \(w)")
                 js("excalidraw.setActiveTool({ type: 'laser' })"); settle(0.05)
                 type(tool[1].lowercased())
@@ -295,6 +305,10 @@ final class DoodleTests: XCTestCase {
         app.page.call("flush") { _ in done = true }
         wait(20) { done }
         print("NOTE save seconds", said)
+        let go = Date()
+        type("u")
+        print("NOTE straightened in seconds", Date().timeIntervalSince(go))
+        try picture("note-straightened")
     }
 
     private func finger(_ x: CGFloat, _ y: CGFloat, id: Int = 1) -> FingerTouch {
@@ -440,6 +454,74 @@ final class DoodleTests: XCTestCase {
         pen(0.5, 0.5, 0xC0, 0); settle()
         let at = (js("return at") as? [Double] ?? []).suffix(99), lag = zip(at, sent.suffix(99)).map { $0 - $1 }.sorted()
         print("LAG events", at.count, "median ms", lag[lag.count / 2], "slowest tenth", lag[lag.count * 9 / 10], "frames a second", rate, js("return document.visibilityState") as Any)
+    }
+
+    /// The mouse's own button held while the pen lifts and lands again: the page still gets two strokes.
+    func testAHeldMouseButtonDoesNotJoinStrokes() {
+        open()
+        mouseButtons = 1
+        line(0.2, 0.5, 0.3, 0.5)
+        line(0.6, 0.6, 0.7, 0.6)
+        mouseButtons = 0
+        line(0.6, 0.8, 0.7, 0.8)
+        XCTAssertEqual(kinds, ["freedraw", "freedraw", "freedraw"])
+        XCTAssertLessThan(js("return Math.max(...excalidraw.getSceneElements().map(e => e.width))") as? Double ?? 9999, app.penArea.width * 0.12)
+    }
+
+    /// Control turns a press into a right click, so the keys held on the Mac's keyboard while the tests run stay out of them.
+    func testHeldKeysReachThePage() {
+        open()
+        js("addEventListener('contextmenu', () => { window.asked = 1 }, true)")
+        app.page.modifiers = { .control }
+        line(0.4, 0.5, 0.4, 0.5, steps: 2)
+        XCTAssertNotNil(js("return window.asked"))
+    }
+
+    /// Two lines written uphill and leaning come out level and upright, in their places; one undo brings them back.
+    func testHandwritingIsStraightened() throws {
+        size(900, 1099)
+        open()
+        // Words of l, o and n, 24 high, turned 14 degrees up and leaning 12 back; and an arrow on its own.
+        js("""
+            const { sin, cos, tan, PI } = Math, turn = -14 * PI / 180, k = tan(12 * PI / 180), strokes = []
+            const put = (x0, y0, pts) => strokes.push(pts.map(([x, y]) => { const a = x + y * k; return [x0 + a * cos(turn) - y * sin(turn), y0 + a * sin(turn) + y * cos(turn)] }))
+            const row = n => Array.from({ length: n + 1 }, (_, i) => i / n)
+            const glyph = { l: x => row(12).map(t => [x, -24 + 24 * t]), o: x => row(20).map(t => [x + 6 - 6 * sin(2 * PI * t), -6 - 6 * cos(2 * PI * t)]), n: x => row(20).map(t => [x + 10 * t, t < .2 ? -60 * t : t > .8 ? -60 * (1 - t) : -12]) }
+            ;['lonol nollo', 'noll lono'].forEach((words, i) => [...words].forEach((c, n) => glyph[c] && put(120, 500 + i * 70, glyph[c](n * 17))))
+            window.uphill = strokes.length
+            strokes.push(row(20).map(t => [600, 700 - 120 * t]), row(20).map(t => [130 + 150 * t, 535]))
+            const shape = pts => ({ ink: 'black', width: 1.2, hasPressure: false, points: pts.flatMap(p => [...p, .5]) })
+            await doodle.open('x.svg', JSON.stringify(strokes.map(shape)))
+            """)
+        settle()
+        let measure = """
+            const all = excalidraw.getSceneElements().slice(0, uphill).map(e => e.points.map(p => [p[0] + e.x, p[1] + e.y]))
+            const foot = s => Math.max(...s.map(p => p[1])), spread = a => Math.max(...a) - Math.min(...a)
+            const lean = s => Math.abs((s.at(-1)[0] - s[0][0]) / (s.at(-1)[1] - s[0][1]))
+            const l = all.filter((_, i) => 'lonolnollonolllono'[i] === 'l')
+            const [arrow, under] = excalidraw.getSceneElements().slice(uphill)
+            return [spread(all.slice(0, 10).map(foot)), spread(all.slice(10).map(foot)), Math.max(...l.map(lean)), arrow.x, arrow.y + under.x + under.y + under.height, all[0][0][0], all[10][0][1] - all[0][0][1]]
+            """
+        let before = try XCTUnwrap(js(measure) as? [Double])
+        XCTAssertGreaterThan(before[0], 35)
+        try picture("tidy-before")
+        type("u"); settle()
+        let after = try XCTUnwrap(js(measure) as? [Double])
+        print("TIDY before", before, "after", after)
+        try picture("tidy-after")
+        XCTAssertLessThan(after[0], 2, "the first line stands on one height")
+        XCTAssertLessThan(after[1], 2)
+        XCTAssertLessThan(after[2], 0.05, "an l is upright")
+        XCTAssertEqual(after[3], before[3]); XCTAssertEqual(after[4], before[4])  // the arrow and the underline stay
+        XCTAssertGreaterThan(after[6], 30, "the second line is still under the first")
+        js("doodle.undo()"); settle()
+        XCTAssertEqual(try XCTUnwrap(js(measure) as? [Double])[0], before[0], accuracy: 0.001)
+        // Only what is selected, when something is.
+        js("const e = excalidraw.getSceneElements(); excalidraw.updateScene({ appState: { selectedElementIds: Object.fromEntries(e.slice(0, 10).map(e => [e.id, true])) } })")
+        js("document.querySelector('[data-testid=toolbar-straighten]').click()"); settle()
+        let part = try XCTUnwrap(js(measure) as? [Double])
+        XCTAssertLessThan(part[0], 2)
+        XCTAssertEqual(part[1], before[1], accuracy: 0.001)
     }
 
     func testLooks() throws {
