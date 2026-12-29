@@ -42,14 +42,14 @@ const g = page.getContext('2d', { alpha: false, desynchronized: true });
 const base = document.createElement('canvas'), bg = base.getContext('2d', { alpha: false });
 let ws, wsHost = location.hostname, strokes = new Map(), colors = {}, dark = false, ink = 'black', view = null;
 let W = 1, H = 1, dpr = 1, live = null, sent = [], erasing = null;
-let width = 4;
+let width = 2.5;
 // A finger draws, like a pen. While the thumb holds the button it only moves a dot on the Mac, to find the place.
 // Let go, and the next stroke starts at the dot: 'armed' until the finger moves on or lifts.
 let held = false, spot = null, rest = null;
 
 const k = () => W / view.w;  // screen points per page unit
 function outline(s) {
-  const o = inkOutline(s.p, s.w, !s.real), n = o.length / 2, path = new Path2D();
+  const o = inkOutline(s.p, s.w, true), n = o.length / 2, path = new Path2D();
   if (n < 3) return path;
   const x = i => o[2 * (i % n)], y = i => o[2 * (i % n) + 1];
   path.moveTo((x(0) + x(1)) / 2, (y(0) + y(1)) / 2);

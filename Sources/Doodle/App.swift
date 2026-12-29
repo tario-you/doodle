@@ -466,7 +466,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     }
 
     private func wire(_ s: Stroke) -> [String: Any] {
-        ["id": s.id, "i": s.ink.rawValue, "w": s.width, "real": s.hasPressure, "p": s.points.map { ($0 * 100).rounded() / 100 }]
+        ["id": s.id, "i": s.ink.rawValue, "w": s.lineWidth, "p": s.points.map { ($0 * 100).rounded() / 100 }]
     }
 
     private func style() -> [String: Any] {

@@ -87,7 +87,7 @@ final class CanvasView: NSView {
             erase(source, to: p)
             return
         }
-        let stroke = Stroke(id: nextID, ink: ink, width: width ?? size, hasPressure: pressure != nil,
+        let stroke = Stroke(id: nextID, ink: ink, width: width ?? size, hasPressure: false,
                             points: [p.x, p.y, pressure ?? 0.5])
         nextID += 1
         let layer = makeLayer(stroke)
