@@ -79,6 +79,7 @@ final class Page: WKWebView {
 
     enum Phase { case hover, down, move, up }
     private var taps = (count: 0, time: 0.0, at: CGPoint.zero)
+    var modifiers: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }  // shift for straight lines, and so on
 
     /// Straight to the page, as the mouse would do it, at a point in the window. Every tool, button and menu in it works.
     func point(_ phase: Phase, at p: CGPoint) {
@@ -89,7 +90,7 @@ final class Page: WKWebView {
             taps = (again ? taps.count + 1 : 1, now, p)
         }
         let type: NSEvent.EventType = switch phase { case .hover: .mouseMoved; case .down: .leftMouseDown; case .move: .leftMouseDragged; case .up: .leftMouseUp }
-        guard let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: NSEvent.modifierFlags, timestamp: now, windowNumber: window.windowNumber,
+        guard let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: modifiers(), timestamp: now, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: phase == .hover ? 0 : max(taps.count, 1), pressure: phase == .up || phase == .hover ? 0 : 1) else { return }
         switch phase {
         case .hover: mouseMoved(with: event)
