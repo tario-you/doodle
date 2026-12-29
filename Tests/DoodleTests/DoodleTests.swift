@@ -9,6 +9,7 @@ final class DoodleTests: XCTestCase {
     override func setUp() {
         Freehand.resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Resources").standardizedFileURL
+        _ = NSApplication.shared
         app = Doodle()
         app.saves = false
         app.build()  // the window is never shown
@@ -203,8 +204,27 @@ final class DoodleTests: XCTestCase {
         XCTAssertTrue(app.canvas.strokes.isEmpty)
     }
 
+    /// Sixteen short strokes side by side, from one edge of the tablet to the other, as the H640P's own bytes.
+    func testStrokesStartAnywhereOnTheTablet() {
+        for size in [NSSize(width: 600, height: 1131), NSSize(width: 1120, height: 700)] {
+            app.window.setContentSize(size)
+            app.root.layoutSubtreeIfNeeded()
+            app.canvas.load([])
+            for y in [0.0, 0.4] {
+                for i in 0..<16 {
+                    let from = Double(i) / 16
+                    app.pen.onReport(pen(from, y, 0, switches: 0xC0))
+                    for step in 0...8 { app.pen.onReport(pen(from + Double(step) / 128, y)) }
+                    app.pen.onReport(pen(from + 1 / 16, y, 0, switches: 0xC0))
+                }
+            }
+            let widths = app.canvas.strokes.map { $0.points[$0.points.count - 3] - $0.points[0] }
+            print("strokes \(widths.count) of 32, \(widths.filter { $0 > size.width / 32 }.count) at full length")
+            XCTAssertEqual(widths.filter { $0 > size.width / 32 }.count, 32, "\(size)")
+        }
+    }
+
     func testPenPressesTheToolbar() {
-        _ = NSApplication.shared
         XCTAssertEqual(app.state.ink, .black)
         let eraser = CGPoint(x: 0.5 + 72 / 1120.0, y: 0.5 + (380 - 46) / 700.0)  // the sixth button, in a 1120 by 760 window
         app.window.alphaValue = 0  // SwiftUI takes no presses in a window that was never on screen

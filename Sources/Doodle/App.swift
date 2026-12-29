@@ -72,6 +72,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     private var penNear = false
     let scroll = NSScrollView()
     let marks = FrameMarks(frame: .zero)
+    private var bar: NSView!
     let root = RootView(frame: NSRect(x: 0, y: 0, width: 1120, height: 760))
     var window: NSWindow!
     var saves = true
@@ -160,14 +161,14 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             self?.updateMarks()
         }
 
-        let bar = NSHostingView(rootView: Toolbar(
+        bar = NSHostingView(rootView: Toolbar(
             state: state,
             pick: { [weak self] in self?.pick($0) },
             trackpad: { [weak self] in self?.toggleTrackpad() },
             phone: { [weak self] in self?.showPhone() },
             resize: { [weak self] in self?.setSize($0) },
             undo: { [weak self] in self?.canvas.undo() }))
-        for view in [scroll, marks, bar] as [NSView] {
+        for view in [scroll, marks, bar!] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -265,7 +266,9 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         case (nil, let tip):
             // A popover, such as the line widths, is a window of its own above this one.
             let over = NSApp.window(withWindowNumber: NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)) ?? window!
-            let page = over == window && window.contentView?.superview?.hitTest(inWindow)?.isDescendant(of: canvas) == true
+            // All but the toolbar and the window's own buttons is paper, its title bar and resize edges too.
+            let hit = window.contentView?.superview?.hitTest(inWindow)
+            let page = over == window && !(hit is NSControl) && hit?.isDescendant(of: bar) != true
             (page ? NSCursor.crosshair : .arrow).set()
             guard tip else { return }
             penDown = page ? .page : .control(over)
