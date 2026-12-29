@@ -20,10 +20,12 @@ final class PhoneServer {
     private var phone: NWConnection?
     private let key: String
     private let port: UInt16
+    private let local: Bool  // tests: this Mac only, so nothing on the network can reach them
 
     /// Fixed ports, so a page left open on the phone reconnects after a relaunch.
-    init(port: UInt16 = 48611, key fixed: String? = nil) {
+    init(port: UInt16 = 48611, key fixed: String? = nil, local: Bool = false) {
         self.port = port
+        self.local = local
         if let fixed { key = fixed; return }
         let saved = UserDefaults.standard.string(forKey: "phoneKey")
         key = saved ?? (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
@@ -62,6 +64,7 @@ final class PhoneServer {
 
     private func listen(_ parameters: NWParameters, port: UInt16, _ handler: @escaping (NWConnection) -> Void) -> NWListener? {
         parameters.allowLocalEndpointReuse = true
+        if local { parameters.requiredInterfaceType = .loopback }
         do {
             let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
             listener.newConnectionHandler = handler
