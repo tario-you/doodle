@@ -1,5 +1,6 @@
 import AppKit
 import IOKit.hid
+import IOKit.hidsystem
 
 /// A Huion pen tablet, read directly while Doodle is in front, so the tablet covers Doodle's window and not the whole screen.
 /// Without Huion's driver macOS offers no such setting. Taking the pen needs no permission; letting go gives it back to macOS.
@@ -9,7 +10,6 @@ final class PenTablet {
         var at: CGPoint
         var pressure: Double
         var tip: Bool
-        var button: Bool  // either one on the pen's side
 
         /// Report 10: a byte of switches, then x, y and pressure, low byte first. nil once the pen leaves the tablet.
         init?(_ b: UnsafeBufferPointer<UInt8>, max: CGSize) {
@@ -18,7 +18,6 @@ final class PenTablet {
             at = CGPoint(x: word(2) / max.width, y: word(4) / max.height)
             pressure = min(word(6) / 8191, 1)
             tip = b[1] & 1 != 0
-            button = b[1] & 0x06 != 0
         }
     }
 
@@ -43,6 +42,27 @@ final class PenTablet {
         return m
     }()
 
+    // MARK: The tablet's own buttons. They type keys, some of them Control and the like, so macOS is told they type nothing.
+
+    private let system = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+    /// Every key and modifier of a keyboard, to none. Only the tablet is told, in every app, until it is unplugged.
+    static let silence: [[String: Int]] = (Array(0x04...0xA4) + Array(0xE0...0xE7)).map {
+        [kIOHIDKeyboardModifierMappingSrcKey: 0x7_0000_0000 + $0, kIOHIDKeyboardModifierMappingDstKey: 0x7_0000_0000]
+    }
+
+    /// Now and, since macOS readies a tablet's keys a moment after it is plugged in, again shortly after.
+    func silenceKeys() {
+        for wait in [0, 0.5, 2.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [system] in
+                for key in (IOHIDEventSystemClientCopyServices(system) as? [IOHIDServiceClient]) ?? []
+                where IOHIDServiceClientCopyProperty(key, kIOHIDVendorIDKey as CFString) as? Int == 0x256C
+                    && IOHIDServiceClientConformsTo(key, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0 {
+                    IOHIDServiceClientSetProperty(key, kIOHIDUserKeyUsageMapKey as CFString, Self.silence as CFArray)
+                }
+            }
+        }
+    }
+
     /// Takes the pen from macOS, now or when the tablet is plugged in.
     func start() {
         guard !wanted else { return }
@@ -59,6 +79,7 @@ final class PenTablet {
     }
 
     private func take(_ device: IOHIDDevice) {
+        silenceKeys()
         guard wanted, held == nil, IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice)) == kIOReturnSuccess else { return }
         held = device
         func axis(_ usage: Int) -> IOHIDElement? {

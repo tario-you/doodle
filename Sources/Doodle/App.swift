@@ -98,7 +98,6 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var note: URL?
     private var penDown: PenTarget?
     private var penNear = false
-    private var penButton = false
     private var phoneAspect: CGFloat = 0.5
     private var phoneView: CGRect?  // the part of the page the phone shows, in page coordinates
     private var finger: (at: CGPoint, FrameMarks.Finger)?  // in page coordinates
@@ -222,6 +221,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateMarks()
         }
         pen.onReport = { [weak self] in self?.penSaid($0) }
+        if saves { pen.silenceKeys() }
         server.onChange = { [weak self] in self?.phoneChanged() }
         server.onMessage = { [weak self] in self?.phoneSaid($0) }
         tellPage()
@@ -329,10 +329,6 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateMarks()
         }
         guard let report, near else { return penUp(at: nil) }
-        if report.button != penButton {
-            penButton = report.button
-            if penButton { page.call("eraser") }  // on the press: the eraser, or back to the last tool and colour
-        }
         let inWindow = page.convert(penPoint(report.at), to: nil), screen = window.convertPoint(toScreen: inWindow)
         if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
         switch (penDown, report.tip) {

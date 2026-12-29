@@ -119,7 +119,6 @@ async function file() {
 function changed() {
   if (!api || path === null) return
   const now = state()
-  if (now.activeTool.type !== 'eraser' && now.activeTool.type !== 'image') before = { type: now.activeTool.type, locked: now.activeTool.locked }
   remember(now)
   const v = version()
   if (v !== seen) {
@@ -164,12 +163,33 @@ for (const [type, missed, was] of [['mousedown', 'pointerdown', false], ['mouseu
   e.target.dispatchEvent(new PointerEvent(missed, { clientX, clientY, shiftKey, altKey, metaKey, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: was ? 0 : 1, bubbles: true, cancelable: true, composed: true }))
 }, true)
 
+// MARK: Zoom. The editor jumps a tenth or more at each turn of the wheel. Here the wheel sets where to go, and every frame goes part of the way.
+
+const zoom = { left: 0, at: [0, 0], time: 0, frame: 0, rest: 0 }  // left: how far still to go, as a logarithm
+addEventListener('wheel', e => {
+  if (!api || !(e.ctrlKey || e.metaKey) || e.shiftKey || !e.deltaY || !onCanvas(e)) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  const by = -Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 10) * 0.013
+  zoom.left = Math.sign(by) === Math.sign(zoom.left) ? zoom.left + by : by  // turning back answers at once
+  zoom.at = [e.clientX, e.clientY]
+  if (!zoom.frame) { zoom.time = performance.now(); zoom.frame = requestAnimationFrame(glide) }
+}, { capture: true, passive: false })
+function glide(time) {
+  const now = state(), part = 1 - Math.exp(-Math.max(1, Math.min(50, time - zoom.time)) / 50)
+  const by = Math.abs(zoom.left) < 0.002 ? zoom.left : zoom.left * part
+  const old = now.zoom.value, value = Math.max(0.1, Math.min(30, old * Math.exp(by)))
+  const x = zoom.at[0] - now.offsetLeft, y = zoom.at[1] - now.offsetTop
+  zoom.time = time
+  zoom.left = value === old ? 0 : zoom.left - by
+  // The spot under the pointer stays there. Lines are drawn sharp again once the zoom rests.
+  api.updateScene({ captureUpdate: Capture.NEVER, appState: { zoom: { value }, scrollX: now.scrollX + x / value - x / old, scrollY: now.scrollY + y / value - y / old, shouldCacheIgnoreZoom: true } })
+  zoom.frame = zoom.left ? requestAnimationFrame(glide) : 0
+  clearTimeout(zoom.rest)
+  zoom.rest = setTimeout(() => api.updateScene({ captureUpdate: Capture.NEVER, appState: { shouldCacheIgnoreZoom: false } }), 200)
+}
+
 // MARK: Pens
-
-let before = { type: 'freedraw' }  // what the eraser goes back to
-
-/// The pen's button: the eraser, or back to the tool and colour from before.
-function eraser() { api.setActiveTool(state().activeTool.type === 'eraser' ? before : { type: 'eraser' }) }
 
 /// A colour for what is selected, for the shape tool in hand, or else for the pen.
 function pick(color) {
@@ -178,10 +198,6 @@ function pick(color) {
   scene(some ? all().map(e => chosen[e.id] ? newElementWith(e, { strokeColor: color }) : e) : undefined,
     some ? Capture.IMMEDIATELY : Capture.EVENTUALLY, { currentItemStrokeColor: color })
   if (!some && ['eraser', 'selection', 'lasso', 'hand', 'laser', 'frame', 'image', 'embeddable'].includes(now.activeTool.type)) api.setActiveTool({ type: 'freedraw' })
-}
-function step(by) {
-  const keys = Object.keys(WIDTHS), next = keys[keys.indexOf(state().currentItemStrokeWidthKey) + by]
-  if (next) scene(undefined, Capture.EVENTUALLY, { currentItemStrokeWidthKey: next })
 }
 
 const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
@@ -213,7 +229,7 @@ window.addEventListener('keydown', e => {
   if (!api || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable=true], .cm-editor') || state().openDialog || document.querySelector('.popover, .Modal')) return
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey
   const act = bare && !e.shiftKey && { 1: () => pick(PENS.black), 2: () => pick(PENS.red), 3: () => pick(PENS.blue), 4: () => pick(PENS.green),
-    '[': () => step(-1), ']': () => step(1), u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
+    u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
     || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
     || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear }[e.key]
   if (!act) return
@@ -222,8 +238,8 @@ window.addEventListener('keydown', e => {
   act()
 }, true)
 
-// What you last drew with stays for next time.
-const KEPT = /^currentItem|^(gridModeEnabled|objectsSnapModeEnabled|zenModeEnabled|colorTopPicks|fontTopPicks)$/
+// What you last drew with stays for next time. The width does not: every start is at the usual one.
+const KEPT = /^currentItem(?!StrokeWidthKey)|^(gridModeEnabled|objectsSnapModeEnabled|zenModeEnabled|colorTopPicks|fontTopPicks)$/
 let kept = localStorage.getItem('style') ?? '{}'
 function remember(now) {
   const text = JSON.stringify(Object.fromEntries(Object.entries(now).filter(([k]) => KEPT.test(k))))
@@ -366,7 +382,7 @@ function Page() {
   const { DefaultItems: Item } = MainMenu
   return <Excalidraw
     theme={now.theme} autoFocus handleKeyboardGlobally libraryReturnUrl="doodle://library" aiEnabled={false}
-    initialData={{ appState: { ...JSON.parse(kept), activeTool: { type: 'freedraw' } } }}
+    initialData={{ appState: { ...JSON.parse(kept), currentItemStrokeWidthKey: 'medium', activeTool: { type: 'freedraw' } } }}
     onExcalidrawAPI={a => { api = a; window.excalidraw = a }}
     onInitialize={a => { setReady(a); tell('ready') }}
     onChange={changed}
@@ -391,7 +407,7 @@ function Page() {
 }
 
 window.doodle = {
-  open, flush, status, eraser, undo, redo, clear, exportImage, heard, tidy,
+  open, flush, status, undo, redo, clear, exportImage, heard, tidy,
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
 }
