@@ -9,7 +9,7 @@ final class PenTablet {
         var at: CGPoint
         var pressure: Double
         var tip: Bool
-        var eraser: Bool
+        var button: Bool  // either one on the pen's side
 
         /// Report 10: a byte of switches, then x, y and pressure, low byte first. nil once the pen leaves the tablet.
         init?(_ b: UnsafeBufferPointer<UInt8>, max: CGSize) {
@@ -18,7 +18,7 @@ final class PenTablet {
             at = CGPoint(x: word(2) / max.width, y: word(4) / max.height)
             pressure = min(word(6) / 8191, 1)
             tip = b[1] & 1 != 0
-            eraser = b[1] & 0x0C != 0
+            button = b[1] & 0x06 != 0
         }
     }
 

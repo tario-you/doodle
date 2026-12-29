@@ -70,6 +70,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     let pen = PenTablet()
     private var penDown: PenTarget?
     private var penNear = false
+    private var penButton = false
+    private var lastPen = Ink.black
     let scroll = NSScrollView()
     let marks = FrameMarks(frame: .zero)
     private var bar: NSView!
@@ -259,6 +261,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             updateMarks()
         }
         guard let report, near else { return penUp(at: nil) }
+        if report.button != penButton {
+            penButton = report.button
+            if penButton { pick(state.ink == .eraser ? lastPen : .eraser) }  // on the press: the eraser, or back to the last colour
+        }
         let inRoot = penPoint(report.at), inWindow = root.convert(inRoot, to: nil), screen = window.convertPoint(toScreen: inWindow)
         let onPage = canvas.convert(inRoot, from: root)
         if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
@@ -273,7 +279,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             guard tip else { return }
             penDown = page ? .page : .control(over)
             if page {
-                canvas.begin(.pointer, at: onPage, pressure: report.pressure, ink: report.eraser ? .eraser : nil)
+                canvas.begin(.pointer, at: onPage, pressure: report.pressure)
             } else { click(.leftMouseDown, in: over, at: screen) }
         case (.page, true): canvas.extend(.pointer, to: onPage, pressure: report.pressure)
         case (.control(let over), true): click(.leftMouseDragged, in: over, at: screen)
@@ -301,6 +307,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     // MARK: Tools
 
     func pick(_ ink: Ink) {
+        if ink != .eraser { lastPen = ink }
         canvas.ink = ink
         state.ink = ink
         server.send(style().merging(["t": "style"]) { a, _ in a })

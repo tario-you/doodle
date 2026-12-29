@@ -10,6 +10,7 @@ A small native Mac drawing app. Draw with your trackpad, your phone, a mouse or 
   - Two fingers move and zoom the part of the page the phone shows.
 - **Mouse or pen tablet**: draw on the page. A tablet's pressure sets the line's width.
   - A Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. It needs no driver. Made for the H640P.
+  - A button on the pen's side switches to the eraser, and back to your last colour.
 
 Four line widths, and a line keeps its width at any zoom. The eraser removes whole strokes. The page saves itself.
 
