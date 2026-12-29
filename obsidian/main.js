@@ -40,7 +40,7 @@ module.exports = class Doodle extends Plugin {
     if (file.extension !== "svg") return false;
     const text = await this.app.vault.read(file);
     if (!text.includes(MARK)) return this.doodles.delete(file.path), false;
-    this.doodles.set(file.path, text.includes("<path"));
+    this.doodles.set(file.path, !text.includes(MARK + "[]"));
     return true;
   }
 

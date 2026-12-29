@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Corner marks around the part of the page the trackpad, pen tablet or phone covers. A phone's can be dragged by a corner.
 final class FrameMarks: NSView {
     private let marks = CAShapeLayer()
+    private let dot = CAShapeLayer()  // where the phone's finger is, so nobody has to look at the phone
     private var grips: [CGRect] = []
     var onDrag: (CGFloat, CGFloat) -> Void = { _, _ in }
 
@@ -17,12 +17,32 @@ final class FrameMarks: NSView {
         marks.lineJoin = .round
         marks.opacity = 0
         layer?.addSublayer(marks)
+        dot.lineWidth = 6
+        dot.isHidden = true
+        layer?.addSublayer(dot)
     }
 
     required init?(coder: NSCoder) { fatalError() }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
         return grips.contains { $0.contains(p) } ? self : nil
+    }
+
+    enum Finger { case aiming, drawing, lifted }
+
+    func showFinger(at p: CGPoint?, _ finger: Finger = .aiming) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        dot.isHidden = p == nil
+        guard let p else { return }
+        let r: CGFloat = finger == .drawing ? 4 : 7
+        dot.path = CGPath(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r), transform: nil)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            dot.fillColor = NSColor.labelColor.cgColor
+            dot.strokeColor = NSColor.systemBlue.withAlphaComponent(0.45).cgColor
+        }
+        dot.opacity = finger == .lifted ? 0.4 : 1
     }
 
     override func mouseDown(with event: NSEvent) { NSCursor.closedHand.push() }
@@ -62,169 +82,217 @@ final class RootView: NSView {
     }
 }
 
-final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-    let canvas = CanvasView()
-    let state = ToolbarState()
+final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let state = PhoneState()
     var server = PhoneServer()
-    lazy var trackpad = Trackpad(canvas: canvas)
+    let trackpad = Trackpad()
     let pen = PenTablet()
-    private var penDown: PenTarget?
-    private var penNear = false
-    private var penButton = false
-    private var lastPen = Ink.black
-    let scroll = NSScrollView()
     let marks = FrameMarks(frame: .zero)
-    private var bar: NSView!
+    let catcher = TouchCatcher(frame: .zero)
     let root = RootView(frame: NSRect(x: 0, y: 0, width: 1120, height: 760))
+    private(set) var page: Page!
     var window: NSWindow!
     var saves = true
 
     /// The doodle in a note that is open now; nil is the scratch page.
     private(set) var note: URL?
+    private var penDown: PenTarget?
+    private var penNear = false
+    private var penButton = false
     private var phoneAspect: CGFloat = 0.5
     private var phoneView: CGRect?  // the part of the page the phone shows, in page coordinates
-    private var phonePressure = false
-    private var saveTimer: Timer?
+    private var finger: (at: CGPoint, FrameMarks.Finger)?  // in page coordinates
+    private lazy var code: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: PhoneCode(state: state))
+        return popover
+    }()
 
     // MARK: Launch
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSEvent.isMouseCoalescingEnabled = false
-        let size = UserDefaults.standard.double(forKey: "size")
-        if Ink.sizes.contains(size) { setSize(size) }
-        if window == nil { build() }
         NSApp.mainMenu = menu()
+        theme(UserDefaults.standard.string(forKey: "appearance") ?? "system")
+        if window == nil { build() }
         window.center()
         window.setFrameAutosaveName("Doodle")
         window.makeKeyAndOrderFront(nil)
         root.layoutSubtreeIfNeeded()
         if note == nil {
-            if let path = UserDefaults.standard.string(forKey: "note"), let strokes = NoteFile.read(URL(fileURLWithPath: path)) {
-                show(strokes, note: URL(fileURLWithPath: path))  // where you left off
-            } else { openScratch(nil) }
+            let last = UserDefaults.standard.string(forKey: "note").map { URL(fileURLWithPath: $0) }
+            if let last, let drawing = NoteFile.read(last) { show(drawing, note: last) } else { openScratch(nil) }  // where you left off
         }
-        window.makeFirstResponder(canvas)
+        window.makeFirstResponder(page)
         NSApp.activate()
         if UserDefaults.standard.bool(forKey: "phoneUsed") { server.start() }  // a page left open on the phone reconnects
     }
 
-    // MARK: Pages
+    // MARK: Drawings
 
-    /// doodle://open?file=/path/to/Doodle.svg, from a note.
+    /// doodle://open?file=/path/to/Doodle.svg, from a note. doodle://library#addLibrary=..., from libraries.excalidraw.com.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             let link = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            if link?.host == "library", let hash = link?.percentEncodedFragment { page?.call("library", hash) }
             guard link?.host == "open", let path = link?.queryItems?.first(where: { $0.name == "file" })?.value else { continue }
             let file = URL(fileURLWithPath: path).standardizedFileURL
-            guard let strokes = NoteFile.read(file) else { continue }
-            show(strokes, note: file)
+            guard let drawing = NoteFile.read(file) else { continue }
+            show(drawing, note: file)
         }
     }
 
+    private static var scratch: URL { Files.own.appendingPathComponent("page.svg") }
+
     @objc func openScratch(_ sender: Any?) {
-        let saved = (try? Data(contentsOf: Self.file)).flatMap { try? JSONDecoder().decode([Stroke].self, from: $0) }
-        show(saved ?? [], note: nil)
+        let old = try? String(contentsOf: Files.own.appendingPathComponent("page.json"), encoding: .utf8)  // from before Excalidraw
+        show(NoteFile.read(Self.scratch) ?? old ?? "[]", note: nil)
     }
 
-    private func show(_ strokes: [Stroke], note new: URL?) {
+    private func show(_ drawing: String, note new: URL?) {
         if window == nil { build() }
-        if saveTimer != nil { save() }
         let same = note == new && new != nil
         note = new
         if saves { UserDefaults.standard.set(new?.path, forKey: "note") }
-        // Ink drawn by an older version is redrawn in the note the way it looks here.
-        if let new, !strokes.isEmpty, let svg = try? NoteFile.svg(strokes), svg != (try? String(contentsOf: new, encoding: .utf8)) {
-            try? NoteFile.write(strokes, to: new)
-        }
-        if !same {
-            phoneView = nil
-            canvas.load(strokes)
-            saveTimer?.invalidate()  // loading is not an edit
-            saveTimer = nil
-        }
         window.title = new?.deletingPathExtension().lastPathComponent ?? "Doodle"
         window.titleVisibility = new == nil ? .hidden : .visible
-        root.layoutSubtreeIfNeeded()
-        if !same { center() }
-        if server.connected { sendScene() }
+        if !same {
+            phoneView = nil
+            page.call("open", (new ?? Self.scratch).path, drawing)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
-    func build() {
-        scroll.documentView = canvas
-        scroll.drawsBackground = false
-        scroll.automaticallyAdjustsContentInsets = false
-        scroll.allowsMagnification = true
-        scroll.minMagnification = 0.1
-        scroll.maxMagnification = 8
-        scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
-            self?.updateMarks()
-        }
+    private func save(_ text: String, to file: URL) {
+        guard saves else { return }
+        do {
+            if file == Self.scratch, NoteFile.read(file) == nil {
+                try FileManager.default.createDirectory(at: Files.own, withIntermediateDirectories: true)
+                try text.write(to: file, atomically: true, encoding: .utf8)
+            } else { try NoteFile.write(text, to: file) }
+        } catch { NSAlert(error: error).beginSheetModal(for: window) }
+    }
 
-        bar = NSHostingView(rootView: Toolbar(
-            state: state,
-            pick: { [weak self] in self?.pick($0) },
-            trackpad: { [weak self] in self?.toggleTrackpad() },
-            phone: { [weak self] in self?.showPhone() },
-            resize: { [weak self] in self?.setSize($0) },
-            undo: { [weak self] in self?.canvas.undo() }))
-        for view in [scroll, marks, bar!] as [NSView] {
+    func build() {
+        page = Page(remembers: saves)
+        catcher.page = page
+        for view in [page, catcher, marks] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
-        NSLayoutConstraint.activate([scroll, marks].flatMap { [
-            $0.topAnchor.constraint(equalTo: root.topAnchor), $0.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            $0.leadingAnchor.constraint(equalTo: root.leadingAnchor), $0.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-        ] } + [bar.centerXAnchor.constraint(equalTo: root.centerXAnchor), bar.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
-
         window = NSWindow(contentRect: root.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Doodle"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.contentMinSize = NSSize(width: 560, height: 420)
+        window.backgroundColor = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 0.071, green: 0.071, blue: 0.071, alpha: 1) : .white }
+        window.contentMinSize = NSSize(width: 480, height: 420)
         window.collectionBehavior = [.fullScreenPrimary]
         window.isReleasedWhenClosed = false
         window.contentView = root
         window.delegate = self
+        let free = window.contentLayoutGuide as! NSLayoutGuide  // below the title bar
+        NSLayoutConstraint.activate([page, catcher, marks].flatMap { (view: NSView) in [
+            view.topAnchor.constraint(equalTo: free.topAnchor), view.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: root.leadingAnchor), view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        ] })
 
         root.onLayout = { [weak self] in self?.updateMarks() }
-        canvas.onKey = { [weak self] in self?.key($0) ?? false }
-        canvas.onEdit = { [weak self] in self?.edited($0) }
-        canvas.onAppearance = { [weak self] in
-            guard let self else { return }
-            updateMarks()
-            server.send(style().merging(["t": "style"]) { a, _ in a })
-        }
+        page.onMessage = { [weak self] in self?.pageSaid($0, $1) }
+        page.onAppearance = { [weak self] in self?.tellPage() }
         marks.onDrag = { [weak self] dx, dy in
             guard let self, let v = phoneView else { return }
-            phoneView = v.offsetBy(dx: dx / scroll.magnification, dy: dy / scroll.magnification)
+            phoneView = v.offsetBy(dx: dx / page.place.zoom, dy: dy / page.place.zoom)
             updateMarks()
             if let m = viewMessage() { server.send(m) }
         }
-        trackpad.frame = { [weak self] in self?.frame(aspect: self?.trackpad.aspect ?? 1.6) ?? .zero }
+        catcher.onTouches = { [weak self] in self?.trackpad.touches($0) }
+        trackpad.area = { [weak self] in
+            guard let self else { return .zero }
+            return page.convert(area(aspect: trackpad.aspect), to: nil)
+        }
+        trackpad.point = { [weak self] in self?.page.point($0, at: $1) }
         trackpad.onChange = { [weak self] in
             guard let self else { return }
-            state.trackpad = trackpad.active
+            catcher.isHidden = !trackpad.active
+            window.makeFirstResponder(page)
+            tellPage()
             updateMarks()
         }
         pen.onReport = { [weak self] in self?.penSaid($0) }
         server.onChange = { [weak self] in self?.phoneChanged() }
         server.onMessage = { [weak self] in self?.phoneSaid($0) }
+        tellPage()
     }
 
-    func center() {
-        let size = scroll.contentView.bounds.size
-        var c = CGPoint(x: CanvasView.side / 2, y: CanvasView.side / 2)
-        if let r = canvas.contentRect { c = CGPoint(x: r.midX, y: r.midY) }
-        canvas.scroll(CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2))
+    private func pageSaid(_ name: String, _ m: [String: Any]) {
+        switch name {
+        case "save":
+            if let path = m["path"] as? String, let text = m["text"] as? String { save(text, to: URL(fileURLWithPath: path)) }
+        case "library":
+            guard saves, let text = m["text"] as? String else { return }
+            try? FileManager.default.createDirectory(at: Files.own, withIntermediateDirectories: true)
+            try? text.write(to: Files.own.appendingPathComponent("library.json"), atomically: true, encoding: .utf8)
+        case "view": updateMarks()
+        case "trackpad": toggleTrackpad()
+        case "code":
+            let r = CGRect(x: m["x"] as? Double ?? 0, y: m["y"] as? Double ?? 0, width: m["w"] as? Double ?? 1, height: m["h"] as? Double ?? 1)
+            server.start()
+            phoneChanged()
+            code.isShown ? code.close() : code.show(relativeTo: r, of: page, preferredEdge: .maxY)
+        case "theme":
+            guard let choice = m["choice"] as? String else { return }
+            if saves { UserDefaults.standard.set(choice, forKey: "appearance") }
+            theme(choice)
+            tellPage()
+        case "phone":
+            guard var message = m["m"] as? [String: Any] else { return }
+            if message["t"] as? String == "scene" {
+                if phoneView == nil { phoneView = onPage(area(aspect: phoneAspect)) }
+                message["view"] = viewMessage()
+                updateMarks()
+            }
+            server.send(message)
+        default: break
+        }
+    }
+
+    private func theme(_ choice: String) {
+        NSApp.appearance = ["light": NSAppearance(named: .aqua), "dark": NSAppearance(named: .darkAqua)][choice] ?? nil
+    }
+
+    private func tellPage() {
+        let dark = page.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        page.call("status", ["theme": dark ? "dark" : "light", "choice": UserDefaults.standard.string(forKey: "appearance") ?? "system",
+                             "trackpad": trackpad.active, "phone": server.connected, "lag": state.lag ?? ""] as [String: Any])
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { trackpad.stop(); pen.stop(); save() }
     func windowDidResignKey(_ notification: Notification) { trackpad.stop() }
+
+    /// The last stroke is saved before the app goes. A page that does not answer cannot hold it open.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        trackpad.stop()
+        pen.stop()
+        guard page?.ready == true else { return .terminateNow }
+        var answered = false
+        let go = {
+            if !answered { sender.reply(toApplicationShouldTerminate: true) }
+            answered = true
+        }
+        page.call("flush") { _ in go() }
+        RunLoop.main.add(Timer(timeInterval: 4, repeats: false) { _ in go() }, forMode: .common)
+        return .terminateLater
+    }
+
+    func toggleTrackpad() {
+        if trackpad.active { return trackpad.stop() }
+        NSApp.activate()  // esc must reach this window, since the pointer is held
+        window.makeKeyAndOrderFront(nil)
+        trackpad.start(holding: window)
+    }
 
     // MARK: Pen tablet: the tablet is this window while Doodle is in front, and the whole screen otherwise
 
@@ -241,17 +309,17 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
 
     private enum PenTarget { case page, control(NSWindow) }
 
-    /// The part of the window the tablet covers: the largest area of the tablet's shape that fits. So all of the tablet
-    /// draws and circles stay round, in a tall window too.
+    /// The part of the page the tablet covers, in the page's view: the largest area of the tablet's shape that fits, from the
+    /// top, where the tools are. So all of the tablet draws, circles stay round and the pen reaches every tool.
     var penArea: CGRect {
-        let b = root.bounds, w = min(b.width, b.height * pen.aspect), h = w / pen.aspect
-        return CGRect(x: b.midX - w / 2, y: b.midY - h / 2, width: w, height: h)
+        let b = page.bounds, w = min(b.width, b.height * pen.aspect)
+        return CGRect(x: b.midX - w / 2, y: 0, width: w, height: w / pen.aspect)
     }
 
-    /// Where a spot on the tablet lands in the window. The last point stays inside, where clicks still count.
+    /// Where a spot on the tablet lands in the page's view. The last point stays inside, where clicks still count.
     func penPoint(_ at: CGPoint) -> CGPoint {
         let a = penArea
-        return CGPoint(x: min(a.minX + at.x * a.width, a.maxX - 1), y: max(a.maxY - at.y * a.height, a.minY + 1))
+        return CGPoint(x: min(a.minX + at.x * a.width, a.maxX - 1), y: min(a.minY + at.y * a.height, a.maxY - 1))
     }
 
     func penSaid(_ report: PenTablet.Report?) {
@@ -263,33 +331,32 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         guard let report, near else { return penUp(at: nil) }
         if report.button != penButton {
             penButton = report.button
-            if penButton { pick(state.ink == .eraser ? lastPen : .eraser) }  // on the press: the eraser, or back to the last colour
+            if penButton { page.call("eraser") }  // on the press: the eraser, or back to the last tool and colour
         }
-        let inRoot = penPoint(report.at), inWindow = root.convert(inRoot, to: nil), screen = window.convertPoint(toScreen: inWindow)
-        let onPage = canvas.convert(inRoot, from: root)
+        let inWindow = page.convert(penPoint(report.at), to: nil), screen = window.convertPoint(toScreen: inWindow)
         if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
         switch (penDown, report.tip) {
-        case (nil, let tip):
-            // A popover, such as the line widths, is a window of its own above this one.
+        case (nil, false): page.point(.hover, at: inWindow)
+        case (nil, true):
+            // A popover, such as the phone's code, is a window of its own above this one.
             let over = NSApp.window(withWindowNumber: NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)) ?? window!
-            // All but the toolbar and the window's own buttons is paper, its title bar and resize edges too.
-            let hit = window.contentView?.superview?.hitTest(inWindow)
-            let page = over == window && !(hit is NSControl) && hit?.isDescendant(of: bar) != true
-            (page ? NSCursor.crosshair : .arrow).set()
-            guard tip else { return }
-            penDown = page ? .page : .control(over)
-            if page {
-                canvas.begin(.pointer, at: onPage, pressure: report.pressure)
+            penDown = over == window ? .page : .control(over)
+            if over == window {
+                page.point(.hover, at: inWindow)
+                page.point(.down, at: inWindow)
             } else { click(.leftMouseDown, in: over, at: screen) }
-        case (.page, true): canvas.extend(.pointer, to: onPage, pressure: report.pressure)
+        case (.page, true): page.point(.move, at: inWindow)
         case (.control(let over), true): click(.leftMouseDragged, in: over, at: screen)
         case (_, false): penUp(at: screen)
         }
+        penLast = inWindow
     }
+
+    private var penLast = CGPoint.zero
 
     private func penUp(at screen: CGPoint?) {
         switch penDown {
-        case .page: canvas.end(.pointer)
+        case .page: page.point(.up, at: screen.map { window.convertPoint(fromScreen: $0) } ?? penLast)
         case .control(let over): click(.leftMouseUp, in: over, at: screen ?? NSEvent.mouseLocation)
         case nil: break
         }
@@ -304,148 +371,77 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
             .map { NSApp.postEvent($0, atStart: false) }
     }
 
-    // MARK: Tools
-
-    func pick(_ ink: Ink) {
-        if ink != .eraser { lastPen = ink }
-        canvas.ink = ink
-        state.ink = ink
-        server.send(style().merging(["t": "style"]) { a, _ in a })
-    }
-
-    func setSize(_ size: Double) {
-        canvas.size = size
-        state.size = size
-        if saves { UserDefaults.standard.set(size, forKey: "size") }
-        server.send(style().merging(["t": "style"]) { a, _ in a })
-    }
-
-    private func stepSize(_ by: Int) {
-        let i = (Ink.sizes.firstIndex(of: state.size) ?? 1) + by
-        if Ink.sizes.indices.contains(i) { setSize(Ink.sizes[i]) }
-    }
-
-    func toggleTrackpad() {
-        if trackpad.active { return trackpad.stop() }
-        NSApp.activate()  // esc must reach this window, since the pointer is held
-        window.makeKeyAndOrderFront(nil)
-        trackpad.start()
-    }
-
-    func showPhone() {
-        server.start()
-        phoneChanged()
-        state.showCode.toggle()
-    }
-
-    private func key(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
-        if event.keyCode == 53 {
-            guard trackpad.active else { return false }
-            trackpad.stop()
-            return true
-        }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "t": toggleTrackpad()
-        case "e": pick(.eraser)
-        case "[": stepSize(-1)
-        case "]": stepSize(1)
-        case "1", "2", "3", "4": pick(Ink.pens[Int(event.charactersIgnoringModifiers!)! - 1])
-        default: return false
-        }
-        return true
-    }
-
     // MARK: Where the trackpad or phone lands on the page
 
-    /// The largest area of this shape that is clear of the title bar and toolbar.
-    private func area(aspect: CGFloat) -> CGRect {
-        let free = CGRect(x: 28, y: 92, width: max(root.bounds.width - 56, 50), height: max(root.bounds.height - 132, 50))
+    /// The largest area of this shape that is clear of the tools, in the page's view.
+    func area(aspect: CGFloat) -> CGRect {
+        let free = CGRect(x: 28, y: 76, width: max(page.bounds.width - 56, 50), height: max(page.bounds.height - 152, 50))
         let w = min(free.width, free.height * aspect), h = w / aspect
         return CGRect(x: free.midX - w / 2, y: free.midY - h / 2, width: w, height: h)
     }
 
-    func frame(aspect: CGFloat) -> CGRect { canvas.convert(area(aspect: aspect), from: root) }
+    private func onPage(_ r: CGRect) -> CGRect { page.place.onPage(r) }
 
     private func updateMarks() {
+        func onMarks(_ r: CGRect) -> CGRect { marks.convert(r, from: page) }
+        marks.showFinger(at: finger.map { onMarks(page.place.inView(CGRect(origin: $0.at, size: .zero))).origin }, finger?.1 ?? .aiming)
         if trackpad.active {
-            marks.show(area(aspect: trackpad.aspect))
+            marks.show(onMarks(area(aspect: trackpad.aspect)))
         } else if penNear {
-            marks.show(penArea.insetBy(dx: 6, dy: 6))
+            marks.show(onMarks(penArea).insetBy(dx: 6, dy: 6))
         } else if server.connected, let v = phoneView {
-            marks.show(marks.convert(v, from: canvas), movable: true)
+            marks.show(onMarks(page.place.inView(v)), movable: true)
         } else {
             marks.show(nil)
         }
     }
 
-    private func edited(_ edit: Edit) {
-        state.canUndo = canvas.canUndo
-        switch edit {
-        case .added(let stroke, let source): server.send(["t": "add", "stroke": wire(stroke), "mine": source == .phone])
-        case .removed(let ids): server.send(["t": "gone", "ids": ids])
-        case .reset: if server.connected { sendScene() }
-        }
-        guard saves else { return }
-        saveTimer?.invalidate()
-        saveTimer = .scheduledTimer(withTimeInterval: note == nil ? 1 : 0.15, repeats: false) { [weak self] _ in self?.save() }
-    }
-
     // MARK: Phone
 
     private func phoneChanged() {
-        if server.connected, !state.phone {
-            state.showCode = false
+        if server.connected, !state.connected {
+            code.close()
             if saves { UserDefaults.standard.set(true, forKey: "phoneUsed") }
         }
-        state.phone = server.connected
+        state.connected = server.connected
         state.url = server.url
         state.failure = server.failure
         if !server.connected {
             state.lag = nil
-            canvas.showFinger(at: nil)
+            finger = nil
         }
+        tellPage()
         updateMarks()
     }
 
     private func phoneSaid(_ m: [String: Any]) {
         let p = (m["p"] as? [NSNumber])?.map(\.doubleValue) ?? []
         func number(_ key: String) -> Double? { (m[key] as? NSNumber)?.doubleValue }
+        func show(_ how: FrameMarks.Finger, _ at: ArraySlice<Double>) {
+            guard at.count >= 2 else { return }
+            finger = (CGPoint(x: at[at.startIndex], y: at[at.startIndex + 1]), how)
+            updateMarks()
+        }
         switch m["t"] as? String {
         case "hello":
             if let a = number("aspect"), a.isFinite { phoneAspect = min(max(a, 0.2), 5) }
-            if number("w") == nil || !readView(number) {
-                phoneView = phoneView ?? frame(aspect: phoneAspect)
-            }
-            updateMarks()
-            sendScene()
+            if number("w") == nil || !readView(number) { phoneView = phoneView ?? onPage(area(aspect: phoneAspect)) }
+            page.call("scene", server.version)
             server.send(["t": "hosts", "hosts": PhoneServer.addresses])
-        case "size": sendScene()  // an older page: any message with a version makes it reload
+        case "size": page.call("scene", server.version)  // an older page: any message with a version makes it reload
         case "view":
-            guard readView(number), let v = phoneView else { return }
-            let seen = canvas.visibleRect
-            if !seen.contains(v), v.width < seen.width, v.height < seen.height { canvas.scrollToVisible(v) }  // follow the phone
+            guard readView(number) else { return }
             updateMarks()
-        case "aim" where p.count >= 2:
-            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]))
-        case "lift" where p.count >= 2:
-            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]), .lifted)
+        case "aim": show(.aiming, p[...])
+        case "lift": show(.lifted, p[...])
         case "begin" where p.count == 3:
-            canvas.showFinger(at: CGPoint(x: p[0], y: p[1]), .drawing)
-            phonePressure = m["real"] as? Bool ?? false
-            canvas.begin(.phone, at: CGPoint(x: p[0], y: p[1]), pressure: phonePressure ? p[2] : nil,
-                         ink: (m["ink"] as? String).flatMap(Ink.init), width: number("w").map { min(max($0, 0.05), 500) })
+            show(.drawing, p[...])
+            page.call("heard", m)
         case "move" where p.count % 3 == 0:
             let ahead = (m["q"] as? [NSNumber])?.map(\.doubleValue) ?? []
-            canvas.extend(.phone, by: p, ahead: ahead.count == 3 ? ahead : [])
-            let tip = ahead.count == 3 ? ahead : Array(p.suffix(3))
-            if tip.count == 3 { canvas.showFinger(at: CGPoint(x: tip[0], y: tip[1]), .drawing) }
-        case "erase": canvas.erase(.phone, ids: Set(m["ids"] as? [Int] ?? []))
-        case "end": canvas.end(.phone)
-        case "cancel": canvas.cancel(.phone)
-        case "ink": if let ink = (m["ink"] as? String).flatMap(Ink.init) { pick(ink) }
-        case "width": if let w = number("width"), Ink.sizes.contains(w) { setSize(w) }
-        case "undo": canvas.undo()
+            show(.drawing, ahead.count == 3 ? ahead[...] : p.suffix(3))
+            page.call("heard", m)
+        case "erase", "end", "cancel", "ink", "width", "undo": page.call("heard", m)
         case "ping":
             if let rtt = number("rtt"), rtt >= 0, let p90 = number("p90") {
                 state.lag = String(format: "%@, %.0f ms (slowest tenth %.0f ms)", server.cable ? "Cable" : "Wi-Fi", rtt / 2, p90 / 2)
@@ -465,73 +461,12 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         phoneView.map { ["t": "view", "x": $0.minX, "y": $0.minY, "w": $0.width] }
     }
 
-    private func wire(_ s: Stroke) -> [String: Any] {
-        ["id": s.id, "i": s.ink.rawValue, "w": s.lineWidth, "p": s.points.map { ($0 * 100).rounded() / 100 }]
-    }
-
-    private func style() -> [String: Any] {
-        let dark = canvas.isDark
-        let colors = Dictionary(uniqueKeysWithValues: Ink.allCases.map { ($0.rawValue, String(format: "#%06x", $0.hex(dark: dark))) })
-        return ["colors": colors, "dark": dark, "ink": state.ink.rawValue, "width": state.size, "sizes": Ink.sizes]
-    }
-
-    private func sendScene() {
-        if phoneView == nil { phoneView = frame(aspect: phoneAspect) }
-        var m = style()
-        m["t"] = "scene"
-        m["version"] = server.version
-        m["strokes"] = canvas.strokes.map(wire)
-        m["view"] = viewMessage()
-        server.send(m)
-        updateMarks()
-    }
-
-    // MARK: Saving
-
-    static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Doodle/page.json")
-
-    private func save() {
-        saveTimer?.invalidate()
-        saveTimer = nil
-        guard saves else { return }
-        if let note {
-            do { try NoteFile.write(canvas.strokes, to: note) } catch { NSAlert(error: error).beginSheetModal(for: window) }
-            return
-        }
-        try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(canvas.strokes).write(to: Self.file, options: .atomic)
-    }
-
-    @objc func export(_ sender: Any?) {
-        guard let rect = canvas.contentRect else { return }
-        trackpad.stop()
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = window.title + ".png"
-        panel.allowedContentTypes = [.png]
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let url = panel.url else { return }
-            do {
-                guard let data = canvas.png(of: rect) else { throw CocoaError(.fileWriteUnknown) }
-                try data.write(to: url)
-            } catch { NSAlert(error: error).beginSheetModal(for: window) }
-        }
-    }
-
     // MARK: Menu
 
-    @objc func undo(_ sender: Any?) { canvas.undo() }
-    @objc func redo(_ sender: Any?) { canvas.redo() }
-    @objc func clear(_ sender: Any?) { canvas.clear() }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
-        case #selector(undo): canvas.canUndo
-        case #selector(redo): canvas.canRedo
-        case #selector(clear), #selector(export): !canvas.strokes.isEmpty
-        default: true
-        }
-    }
+    @objc func undo(_ sender: Any?) { page.call("undo") }
+    @objc func redo(_ sender: Any?) { page.call("redo") }
+    @objc func clear(_ sender: Any?) { page.call("clear") }
+    @objc func export(_ sender: Any?) { page.call("exportImage") }
 
     private func menu() -> NSMenu {
         let main = NSMenu()
@@ -549,10 +484,12 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
         add("Doodle", [("About Doodle", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", [], nil),
                        ("Hide Doodle", #selector(NSApplication.hide(_:)), "h", .command, nil),
                        ("Quit Doodle", #selector(NSApplication.terminate(_:)), "q", .command, nil)])
-        add("File", [("Scratch Page", #selector(openScratch), "0", .command, self),
-                     ("Export as PNG…", #selector(export), "s", .command, self),
+        add("File", [("Scratch Page", #selector(openScratch), "n", .command, self),
+                     ("Export Image…", #selector(export), "s", .command, self),
                      ("Close", #selector(NSWindow.performClose(_:)), "w", .command, nil)])
         add("Edit", [("Undo", #selector(undo), "z", .command, self), ("Redo", #selector(redo), "z", [.command, .shift], self),
+                     ("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
+                     ("Paste", #selector(NSText.paste(_:)), "v", .command, nil), ("Select All", #selector(NSText.selectAll(_:)), "a", .command, nil),
                      ("Clear Page", #selector(clear), "\u{8}", .command, self)])
         add("View", [("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], nil)])
         return main

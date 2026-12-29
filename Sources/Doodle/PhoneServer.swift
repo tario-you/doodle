@@ -104,7 +104,7 @@ final class PhoneServer {
 
     private func template() -> String? {
         func read(_ name: String) -> String? {
-            try? String(contentsOf: Freehand.resources.appendingPathComponent(name), encoding: .utf8)
+            try? String(contentsOf: Files.resources.appendingPathComponent(name), encoding: .utf8)
         }
         guard let page = read("phone.html"), let script = read("freehand.js") else { return nil }
         return page.replacingOccurrences(of: "/*FREEHAND*/", with: script)

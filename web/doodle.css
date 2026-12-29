@@ -1,0 +1,10 @@
+html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: var(--paper, #fff); }
+/* 1 to 4 pick Doodle's colours, so the tools show their letters' tips only. */
+.excalidraw .ToolIcon__keybinding { display: none; }
+.inputs { display: flex; gap: 4px; }
+.inputs button {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--border-radius-lg);
+  background: var(--island-bg-color); color: var(--icon-fill-color); box-shadow: var(--shadow-island); cursor: pointer;
+}
+.inputs button:hover { background: var(--button-hover-bg); }
+.inputs button[aria-pressed=true] { background: var(--color-primary); color: var(--color-surface-lowest); }
