@@ -102,16 +102,18 @@ final class DoodleTests: XCTestCase {
         app.canvas.begin(.pointer, at: .zero)
         app.canvas.end(.pointer)
         XCTAssertEqual(app.canvas.strokes[0].width, 12)
-        XCTAssertEqual(Doodle().state.size, 4)
+        XCTAssertEqual(Doodle().state.size, 2.5)
     }
 
-    func testTabletPressureWidensInk() {
-        func width(_ pressure: Double) -> CGFloat {
-            var s = Stroke(ink: .black, width: 10, hasPressure: true, points: [])
-            for i in 0..<40 { s.points += [Double(i) * 5, 0, pressure] }
+    func testPressingHarderDoesNotWidenInk() {
+        func height(_ pressure: (Int) -> Double) -> CGFloat {
+            var s = Stroke(ink: .black, width: 10, hasPressure: false, points: [])
+            for i in 0..<40 { s.points += [Double(i) * 5, 0, pressure(i)] }
             return s.path.boundingBox.height
         }
-        XCTAssertGreaterThan(width(0.9), width(0.2) * 1.5)
+        XCTAssertEqual(height { _ in 0.1 }, 10, accuracy: 0.3)
+        XCTAssertEqual(height { _ in 1 }, 10, accuracy: 0.3)
+        XCTAssertEqual(height { Double($0) / 40 }, 10, accuracy: 0.3)
     }
 
     func testLongStrokeKeepsUp() {
@@ -154,7 +156,7 @@ final class DoodleTests: XCTestCase {
         app.canvas.mouseDragged(with: try pen(.leftMouseDragged, 340, 0.8))
         app.canvas.mouseUp(with: try pen(.leftMouseUp, 340, 0))
         let s = app.canvas.strokes[0]
-        XCTAssertTrue(s.hasPressure)
+        XCTAssertFalse(s.hasPressure)  // kept with the points, not drawn
         XCTAssertEqual(s.points[2], 0.2, accuracy: 0.02)
         XCTAssertEqual(s.points[5], 0.8, accuracy: 0.02)
         XCTAssertEqual(s.points[3] - s.points[0], 40, accuracy: 0.5)

@@ -8,8 +8,8 @@ enum Ink: String, Codable, CaseIterable {
 
     var name: String { self == .eraser ? "Eraser" : rawValue.capitalized }
     /// Line widths to choose from, in page units: a line keeps its width at any zoom, on the Mac and the phone.
-    static let sizes: [Double] = [2, 4, 7, 12]
-    static let defaultSize = 4.0
+    static let sizes: [Double] = [1.5, 2.5, 4, 7]
+    static let defaultSize = 2.5
 
     func hex(dark: Bool) -> UInt32 {
         switch self {
@@ -33,7 +33,7 @@ struct Stroke: Codable {
     var id = 0  // for this session only
     var ink: Ink
     var width: Double
-    var hasPressure: Bool  // real pressure (tablet, Pencil); otherwise the line is one width
+    var hasPressure: Bool  // drawn by a version whose pen lines followed the pressure
     var points: [Double]
 
     enum CodingKeys: String, CodingKey { case ink, width, hasPressure, points }
@@ -48,8 +48,10 @@ struct Stroke: Codable {
         return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).insetBy(dx: -width, dy: -width)
     }
 
+    /// One width throughout. Lines that followed the pressure came out at about three quarters of their set width.
+    var lineWidth: Double { hasPressure ? width * 0.75 : width }
     var path: CGPath { Freehand.shared.path(outline) }
-    var outline: [Double] { Freehand.shared.outline(points, width: width, hasPressure: hasPressure) }
+    var outline: [Double] { Freehand.shared.outline(points, width: lineWidth) }
 
     /// Painted eraser marks from the first version are paper, not ink, so they are never touched.
     func isTouched(at p: CGPoint, radius: Double) -> Bool {
@@ -81,13 +83,13 @@ final class Freehand {
         inkOutline = context.objectForKeyedSubscript("inkOutline")
     }
 
-    /// The flat outline [x, y, ...] of a stroke.
-    func outline(_ points: [Double], width: Double, hasPressure: Bool) -> [Double] {
+    /// The flat outline [x, y, ...] of a stroke, one width throughout however hard the pen was pressed.
+    func outline(_ points: [Double], width: Double) -> [Double] {
         let js = context.jsGlobalContextRef
         guard let input = JSObjectMakeTypedArray(js, kJSTypedArrayTypeFloat64Array, points.count, nil),
               let bytes = JSObjectGetTypedArrayBytesPtr(js, input, nil) else { return [] }
         points.withUnsafeBytes { bytes.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-        guard let result = inkOutline.call(withArguments: [JSValue(jsValueRef: input, in: context)!, width, !hasPressure]),
+        guard let result = inkOutline.call(withArguments: [JSValue(jsValueRef: input, in: context)!, width, true]),
               let object = JSValueToObject(js, result.jsValueRef, nil),
               let out = JSObjectGetTypedArrayBytesPtr(js, object, nil) else { return [] }
         return Array(UnsafeBufferPointer(start: out.assumingMemoryBound(to: Double.self), count: JSObjectGetTypedArrayLength(js, object, nil)))

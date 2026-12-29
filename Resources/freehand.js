@@ -7,7 +7,7 @@ Object.defineProperties(exports,{__esModule:{value:!0},[Symbol.toStringTag]:{val
 // pts: flat [x, y, pressure, ...]; returns the flat outline [x, y, ...].
 // `last` is always on: without it the tip trails the pen.
 // The library has distances in pixels built in, so ink is always computed at one size and scaled back.
-// A finger has no pressure, so its line is one width throughout. Only a real pen (simulate = false) varies.
+// Doodle always asks for one width throughout (simulate = true). Only the icon's line varies with pressure.
 function inkOutline(pts, size, simulate) {
   var k = 8 / size;
   var input = [];
