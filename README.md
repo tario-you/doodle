@@ -96,16 +96,17 @@ Live collaboration, share links and the AI tools need Excalidraw's own servers a
 
 ## Keys
 
-Each tool shows its key on its button.
+Each tool and colour shows its key on its button.
 
 | Key | | Key | |
 | --- | --- | --- | --- |
 | <kbd>1</kbd> to <kbd>4</kbd> | Black, red, blue, green | <kbd>U</kbd> | Handwriting to text |
-| <kbd>B</kbd> <kbd>E</kbd> | Pen, eraser | <kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> | Undo, redo |
-| <kbd>V</kbd> <kbd>H</kbd> | Select, hand | <kbd>⌘⌫</kbd> | Clear the page |
-| <kbd>R</kbd> <kbd>D</kbd> <kbd>O</kbd> | Rectangle, diamond, ellipse | <kbd>⌘S</kbd> | Export an image |
-| <kbd>A</kbd> <kbd>L</kbd> | Arrow, line | <kbd>⌘N</kbd> | Scratch page |
-| <kbd>T</kbd> <kbd>F</kbd> <kbd>K</kbd> | Text, frame, laser | <kbd>⌘/</kbd> <kbd>?</kbd> | Every command, all other keys |
+| <kbd>S</kbd> | Every colour, each with its key | <kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> | Undo, redo |
+| <kbd>B</kbd> <kbd>E</kbd> | Pen, eraser | <kbd>⌘⌫</kbd> | Clear the page |
+| <kbd>V</kbd> <kbd>H</kbd> | Select, hand | <kbd>⌘S</kbd> | Export an image |
+| <kbd>R</kbd> <kbd>D</kbd> <kbd>O</kbd> | Rectangle, diamond, ellipse | <kbd>⌘N</kbd> | Scratch page |
+| <kbd>A</kbd> <kbd>L</kbd> | Arrow, line | <kbd>⌘/</kbd> <kbd>?</kbd> | Every command, all other keys |
+| <kbd>T</kbd> <kbd>F</kbd> <kbd>K</kbd> | Text, frame, laser | | |
 
 ## Install
 

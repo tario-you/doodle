@@ -14,7 +14,7 @@ import './doodle.css'
 // The page is the Excalidraw editor. This file joins it to the Mac app: files, the pen's button, keys and the phone.
 // The app calls window.doodle; `tell` answers.
 const tell = (t, m = {}) => window.webkit?.messageHandlers.doodle.postMessage({ t, ...m })
-const PENS = { black: '#1e1e1e', red: '#e03131', blue: '#1971c2', green: '#2f9e44' }
+const PENS = { black: '#1e1e1e', red: '#e03131', blue: '#1971c2', green: '#2f9e44' }  // keys 1 to 4, in this order
 const WIDTHS = { thin: 0.8, medium: 1.2, bold: 2.5 }  // on the page; build.mjs sets the same three
 const SCALE = 2.8  // how wide Excalidraw draws an even pen line of strokeWidth 1
 
@@ -308,7 +308,7 @@ const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { n
 window.addEventListener('keydown', e => {
   if (!api || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable=true], .cm-editor') || state().openDialog || document.querySelector('.popover, .Modal')) return
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey
-  const act = bare && !e.shiftKey && { 1: () => pick(PENS.black), 2: () => pick(PENS.red), 3: () => pick(PENS.blue), 4: () => pick(PENS.green),
+  const act = bare && !e.shiftKey && { ...Object.fromEntries(Object.values(PENS).map((color, i) => [i + 1, () => pick(color)])),
     u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
     || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
     || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear, z: tidying }[e.key]
@@ -492,5 +492,6 @@ window.doodle = {
   answer: (id, r) => { asked.get(id)?.(r) },
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
+  colorKey: color => Object.values(PENS).indexOf(color) + 1 || null,
 }
 createRoot(document.getElementById('root')).render(<Page />)
