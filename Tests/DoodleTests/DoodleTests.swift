@@ -222,6 +222,33 @@ final class DoodleTests: XCTestCase {
         XCTAssertNil(help.rangeOfCharacter(from: CharacterSet(charactersIn: "1234")), "1 to 4 are colours")
     }
 
+    /// The key printed on each colour is the one that picks it, with the colours open or not.
+    func testTheColoursShowTheirKeys() throws {
+        app.window.appearance = NSAppearance(named: .darkAqua)
+        let colours = ["1": "#1e1e1e", "2": "#e03131", "3": "#1971c2", "4": "#2f9e44"]
+        for w in [728.0, 1400] {
+            size(w, 885)
+            open()
+            type("b"); settle(0.3)
+            XCTAssertEqual(js("return document.querySelector('[data-openpopup=elementStroke]')?.innerText.trim()") as? String, "S")
+            for (key, colour) in colours { type(key); XCTAssertEqual(one("s.currentItemStrokeColor") as? String, colour) }
+            type("2"); type("s"); settle(0.5)
+            try picture("colours-\(Int(w))")
+            let shown = js("return [...document.querySelectorAll('.color-picker-content--default:not(.shades) [data-testid^=color-], [data-testid^=color-top-pick-]')].map(b => [b.title, b.innerText.trim()]).filter(([, key]) => /\\d/.test(key))") as? [[String]] ?? []
+            XCTAssertEqual(Set(shown.map { $0[1] }), Set(colours.keys))
+            for swatch in shown {
+                XCTAssertTrue(swatch[0].contains(colours[swatch[1]] ?? "?"), "\(swatch)")
+                type(swatch[1])
+                XCTAssertEqual(one("s.currentItemStrokeColor") as? String, colours[swatch[1]])
+            }
+            type("Escape"); settle(0.3)
+            type("g"); settle(0.5)  // fills have no number keys
+            let fills = js("return [...document.querySelectorAll('.color-picker-content--default:not(.shades) [data-testid^=color-]')].map(b => b.innerText.trim()).join('')") as? String
+            XCTAssertEqual(fills, "qwertasdfgzxcvb")
+            type("Escape"); settle(0.3)
+        }
+    }
+
     func testThePensButtonsDoNothing() {
         open()
         type("r")

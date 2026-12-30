@@ -29,6 +29,12 @@ const changes = [
     ['Fe(Mu,{...d,hideKeyBinding:!0})', 'Fe(Mu,{...d})'],
     ['title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n', 'keyBindingLabel:ks(a.type==="lasso"?"selection":a.type).replace("Shift+","⇧"),title:Cu(a.title),"aria-label":Cu(a.title),"data-testid":n'],
     ['checked:c===u,disabled:ut(t,u),title:Cu(u)', 'checked:c===u,disabled:ut(t,u),keyBindingLabel:ks(u)?.replace("Shift+","⇧"),title:Cu(u)'],
+    // The colours show their keys too: 1 to 4 on Doodle's four, for lines, and S on the button that opens them all.
+    ['En(f8,{theme:t,', 'En(f8,{lines:r==="elementStroke",theme:t,'],
+    ['showHotKey:i=!0,excludedColors:a})', 'showHotKey:i=!0,excludedColors:a,lines:ln})'],
+    ['let g=Sc[f],', 'let g=ln&&window.doodle.colorKey(b)||Sc[f],'],
+    ['"data-top-pick-index":d,children:Qm("div",{className:"color-picker__button-outline"})}', '"data-top-pick-index":d,children:[Qm("div",{className:"color-picker__button-outline"},"line"),o==="elementStroke"&&window.doodle.colorKey(m)&&Qm(ls,{color:u,keyLabel:window.doodle.colorKey(m)},"key")]}'],
+    ['children:m6})})]})},', 'children:m6})}),o==="elementStroke"&&qo(ls,{color:p??"#fff",keyLabel:"S"})]})},'],
     // The tidying tool, after the eraser. See tidy in page.jsx.
     // In a narrow window it is the first to go to the menu.
     ['u("eraser")&&Fe(_u,{...d}),', `u("eraser")&&Fe(_u,{...d}),u("straighten")&&Fe(re,{type:"button",icon:${tidy},keyBindingLabel:"U",title:"Turn handwriting into text \u2014 U","aria-label":"Turn handwriting into text","data-testid":"toolbar-straighten",onClick:()=>window.doodle.tidy()}),`],
