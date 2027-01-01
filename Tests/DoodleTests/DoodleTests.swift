@@ -107,7 +107,7 @@ final class DoodleTests: XCTestCase {
         try data.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
     }
 
-    /// Handwriting on a page that is already full: 1,200 pen lines of 50 points, as his was on 2027-01-01, each save 6 MB.
+    /// Handwriting on a page that is already full: 1,200 pen lines of 50 points, each save 6 MB.
     /// Between two words the pen is up for less than the time a save took, and every line after the first began late.
     func testWritingOnAFullDrawingNeverWaits() throws {
         func curl(_ x: Double, _ y: Double, _ n: Int) -> String {

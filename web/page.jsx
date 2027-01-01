@@ -130,7 +130,6 @@ async function news(at, calm) {  // calm: only while the pen rests, for up to fo
     const drawn = [...svg.children].filter(n => n.nodeName === 'g')
     if (drawn.length !== some.length) return null
     some.forEach((e, n) => {
-      for (const p of drawn[n].querySelectorAll('path')) p.setAttribute('d', p.getAttribute('d').replace(/\d+\.\d{3,}/g, v => round(+v)))
       parts[e.id] = [`<g transform="translate(${round(x - 8)} ${round(y - 8)})">${drawn[n].outerHTML}</g>`, safe(short(e))]
     })
     tell('parts', { path: at, fresh, parts })
