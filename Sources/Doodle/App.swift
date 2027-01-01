@@ -28,6 +28,11 @@ final class FrameMarks: NSView {
         return grips.contains { $0.contains(p) } ? self : nil
     }
 
+    override func viewDidChangeEffectiveAppearance() { tint() }
+    private func tint() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { marks.strokeColor = NSColor.tertiaryLabelColor.cgColor }
+    }
+
     enum Finger { case aiming, drawing, lifted }
 
     func showFinger(at p: CGPoint?, _ finger: Finger = .aiming) {
@@ -54,9 +59,7 @@ final class FrameMarks: NSView {
         let corners = rect.map { r in [r.minX, r.maxX].flatMap { x in [r.minY, r.maxY].map { CGPoint(x: x, y: $0) } } } ?? []
         grips = movable ? corners.map { CGRect(x: $0.x - 18, y: $0.y - 18, width: 36, height: 36) } : []
         window?.invalidateCursorRects(for: self)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            marks.strokeColor = NSColor.tertiaryLabelColor.cgColor
-        }
+        tint()
         marks.opacity = rect == nil ? 0 : 1
         guard let r = rect else { return }
         let path = CGMutablePath(), arm: CGFloat = 22, radius: CGFloat = 12
@@ -100,6 +103,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var penDown: PenTarget?
     private var pointed = 0.0  // when the Mac's pointer last went to the pen
     private var penNear = false
+    private var hasTablet = false  // one has been plugged in, now or before: its marks stay, so he sees where it will draw
     private var phoneAspect: CGFloat = 0.5
     private var phoneView: CGRect?  // the part of the page the phone shows, in page coordinates
     private var finger: (at: CGPoint, FrameMarks.Finger)?  // in page coordinates
@@ -215,6 +219,13 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateMarks()
         }
         pen.onReport = { [weak self] in self?.penSaid($0) }
+        hasTablet = saves && UserDefaults.standard.bool(forKey: "tabletUsed")
+        pen.onTake = { [weak self] in
+            guard let self else { return }
+            hasTablet = true
+            if saves { UserDefaults.standard.set(true, forKey: "tabletUsed") }
+            updateMarks()
+        }
         if saves { pen.silenceKeys() }
         server.onChange = { [weak self] in self?.phoneChanged() }
         server.onMessage = { [weak self] in self?.phoneSaid($0) }
@@ -396,10 +407,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         marks.showFinger(at: finger.map { onMarks(page.place.inView(CGRect(origin: $0.at, size: .zero))).origin }, finger?.1 ?? .aiming)
         if trackpad.active {
             marks.show(onMarks(area(aspect: trackpad.aspect)))
-        } else if penNear {
-            marks.show(onMarks(penArea).insetBy(dx: 6, dy: 6))
-        } else if server.connected, let v = phoneView {
+        } else if !penNear, server.connected, let v = phoneView {
             marks.show(onMarks(page.place.inView(v)), movable: true)
+        } else if penNear || hasTablet {
+            marks.show(onMarks(penArea).insetBy(dx: 6, dy: 6))
         } else {
             marks.show(nil)
         }

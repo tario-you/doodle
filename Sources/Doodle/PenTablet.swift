@@ -22,6 +22,7 @@ final class PenTablet {
     }
 
     var onReport: (Report?) -> Void = { _ in }
+    var onTake: () -> Void = {}
     private(set) var aspect: CGFloat = 1.6
     private var extent = CGSize(width: 32_000, height: 20_000)
     private var wanted = false
@@ -97,6 +98,7 @@ final class PenTablet {
             pen.onReport(Report(UnsafeBufferPointer(start: bytes, count: count), max: pen.extent))
         }, Unmanaged.passUnretained(self).toOpaque())
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
+        onTake()
     }
 
     private func letGo() {

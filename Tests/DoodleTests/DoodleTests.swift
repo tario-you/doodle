@@ -255,6 +255,21 @@ final class DoodleTests: XCTestCase {
         }
     }
 
+    func testTheTabletsMarksStayWithoutThePen() throws {
+        let marks = try XCTUnwrap(app.marks.layer?.sublayers?.first as? CAShapeLayer)
+        XCTAssertEqual(marks.opacity, 0)  // no tablet, no marks
+        app.pen.onTake()
+        for (w, h) in [(1120.0, 760.0), (600, 1131)] {
+            size(w, h)
+            let area = app.marks.convert(app.penArea, from: app.page).insetBy(dx: 6, dy: 6), box = marks.path?.boundingBoxOfPath ?? .zero
+            XCTAssertEqual(marks.opacity, 1)
+            for (a, b) in [(box.minX, area.minX), (box.minY, area.minY), (box.maxX, area.maxX), (box.maxY, area.maxY)] { XCTAssertEqual(a, b, accuracy: 0.01) }
+        }
+        pen(0.5, 0.5, 0xC0, 0)
+        app.pen.onReport(nil)  // the pen leaves, or Doodle is no longer in front
+        XCTAssertEqual(marks.opacity, 1)
+    }
+
     func testEveryToolDrawsWithThePen() throws {
         size(600, 1131)
         open()
