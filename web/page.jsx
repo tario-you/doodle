@@ -58,7 +58,7 @@ async function open(to, text) {
   const elements = old ? data.filter(s => s.points.length > 2).map(fromStroke) : restoreElements(data.elements, null, { repairBindings: true })
   await fontsFor(elements)
   await flush()
-  path = tidying = null
+  path = tidying = holds = null
   if (data.files) api.addFiles(Object.values(data.files))
   const { width, height } = state(), view = { scrollX: 0, scrollY: 0, zoom: { value: 1 } }
   if (elements.length) {  // under the toolbar, or in the middle when it is too tall for that
@@ -74,6 +74,9 @@ async function open(to, text) {
   saved = seen = version()
   phone.known.clear()
   if (phone.on) sendScene()
+  // The Mac gets all of its lines now, before the first new one. Nothing is written: opening changes nothing.
+  hurry = false
+  saving = saving.catch(() => {}).then(() => news(to, true))
   return elements.length
 }
 
@@ -87,13 +90,16 @@ function save() {
   return saving = saving.catch(() => {}).then(async () => {
     const at = path, now = version()
     if (at === null || now === saved) return
-    const text = await file()
+    const lines = await news(at).catch(() => null)
+    if (!lines) holds = null
+    const text = lines ? null : await file()
     saved = now
-    tell('save', { path: at, text })
+    lines ? tell('lines', lines) : tell('save', { path: at, text })
   })
 }
 async function flush() {
   if (path === null) return
+  hurry = true
   if (state().editingTextElement) document.activeElement?.blur()
   await new Promise(r => setTimeout(r))
   await save()
@@ -103,25 +109,64 @@ function later() {
   timer = setTimeout(() => state().cursorButton === 'down' ? later() : save(), 350)
 }
 
+// A pen line stays as it was drawn, so the Mac gets each one once, as a picture and as the scene's JSON, and keeps them (Disk.swift).
+// A save costs the lines drawn since the last, not all that were ever drawn. A drawing with anything else in it is saved whole.
+const given = new Map(), mark = e => `${e.version} ${e.versionNonce}`  // given: what the Mac has, by id
+let holds = null  // the drawing it has them of
+let hurry = false  // the app is leaving, or opening another drawing
+const plain = e => e.type === 'freedraw' && !e.frameId && !e.link
+let touched = 0  // when the pen or the mouse last did anything
+for (const t of ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'wheel']) addEventListener(t, () => { touched = performance.now() }, true)
+async function news(at, calm) {  // calm: only while the pen rests, for up to four seconds
+  const elements = api.getSceneElements(), background = paper(), until = performance.now() + 4000
+  if (!elements.length || !elements.every(plain)) return null
+  let fresh = holds !== at
+  if (fresh) given.clear()
+  const todo = elements.filter(e => given.get(e.id) !== mark(e))
+  for (let i = 0; i < todo.length; i += 12) {  // a few at a time, between frames
+    if (i || calm) do await new Promise(r => setTimeout(r)); while (calm && !hurry && performance.now() - touched < 700 && performance.now() < until)
+    const parts = {}, some = todo.slice(i, i + 12), marks = some.map(mark), [x, y] = getCommonBounds(some)
+    const svg = await exportScene({ type: 'svg', data: { elements: some, files: {} }, config: { padding: 8, theme: 'light', canvasBackgroundColor: false, skipInliningFonts: true } })
+    const drawn = [...svg.children].filter(n => n.nodeName === 'g')
+    if (drawn.length !== some.length) return null
+    some.forEach((e, n) => {
+      for (const p of drawn[n].querySelectorAll('path')) p.setAttribute('d', p.getAttribute('d').replace(/\d+\.\d{3,}/g, v => round(+v)))
+      parts[e.id] = [`<g transform="translate(${round(x - 8)} ${round(y - 8)})">${drawn[n].outerHTML}</g>`, safe(short(e))]
+    })
+    tell('parts', { path: at, fresh, parts })
+    some.forEach((e, n) => given.set(e.id, marks[n]))  // only once the Mac has them
+    holds = at
+    fresh = false
+  }
+  const [x0, y0, x1, y1] = getCommonBounds(elements).map(round), w = round(x1 - x0 + 16), h = round(y1 - y0 + 16), from = [round(x0 - 8), round(y0 - 8)]
+  const paint = background === '#ffffff' ? '' : `<rect x="${from[0]}" y="${from[1]}" width="${w}" height="${h}" fill="${background.replace(/[<>&"]/g, '')}"/>`
+  return {
+    path: at, order: elements.map(e => e.id).join('\n'),
+    head: `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="${from.join(' ')} ${w} ${h}" width="${w}" height="${h}">${paint}`,
+    middle: `${NIGHT}<metadata id="doodle">${safe({ type: 'doodle', version: 2, background, files: {} }).slice(0, -1)},"elements":[`, end: ']}</metadata>\n</svg>\n',
+  }
+}
+
 const round = v => Math.round(v * 100) / 100
+const short = e => e.type === 'freedraw' ? { ...e, points: e.points.map(p => p.map(round)) } : e
+// Escaped so that no text in the drawing can end the metadata.
+const safe = data => JSON.stringify(data).replace(/[<>&]/g, c => '\\u00' + c.charCodeAt(0).toString(16))
+// In a dark note the drawing turns dark the way the editor does it, and pictures keep their colours.
+const NIGHT = '<style>@media(prefers-color-scheme:dark){svg{filter:invert(93%) hue-rotate(180deg)}image{filter:invert(100%) hue-rotate(180deg) saturate(1.25)}}</style>'
 async function file() {
   const elements = api.getSceneElements(), background = paper(), used = new Set(elements.map(e => e.fileId))
   const files = Object.fromEntries(Object.entries(api.getFiles()).filter(([id]) => used.has(id)))
   const data = elements.length || background !== '#ffffff' ? {
     type: 'doodle', version: 2, background, files,
-    elements: elements.map(e => e.type === 'freedraw' ? { ...e, points: e.points.map(p => p.map(round)) } : e),
+    elements: elements.map(short),
   } : []
-  // Escaped so that no text in the drawing can end the metadata.
-  const json = JSON.stringify(data).replace(/[<>&]/g, c => '\\u00' + c.charCodeAt(0).toString(16))
-  const end = `<metadata id="doodle">${json}</metadata>\n</svg>\n`
+  const end = `<metadata id="doodle">${safe(data)}</metadata>\n</svg>\n`
   if (!elements.length) return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160">\n${end}`
   const svg = await exportScene({
     type: 'svg', data: { elements, files, appState: { viewBackgroundColor: background } },
     config: { padding: 8, theme: 'light', canvasBackgroundColor: background === '#ffffff' ? false : background },
   })
-  // In a dark note the drawing turns dark the way the editor does it, and pictures keep their colours.
-  const night = '<style>@media(prefers-color-scheme:dark){svg{filter:invert(93%) hue-rotate(180deg)}image{filter:invert(100%) hue-rotate(180deg) saturate(1.25)}}</style>'
-  return svg.outerHTML.replaceAll('&nbsp;', '&#160;').replace(/<\/svg>\s*$/, () => night + end)
+  return svg.outerHTML.replaceAll('&nbsp;', '&#160;').replace(/<\/svg>\s*$/, () => NIGHT + end)
 }
 
 function changed() {
@@ -493,6 +538,8 @@ window.doodle = {
   get busy() { return !!tidying },
   open, flush, status, zoom: zoomBy, undo, redo, clear, exportImage, heard, tidy,
   answer: (id, r) => { asked.get(id)?.(r) },
+  whole: file,
+  again: at => { saving = saving.catch(() => {}).then(async () => { holds = null; if (path === at) tell('save', { path: at, text: await file() }) }) },
   scene: v => { phone.version = v; sendScene() },
   library: hash => { location.hash = hash },
   colorKey: color => Object.values(PENS).indexOf(color) + 1 || null,

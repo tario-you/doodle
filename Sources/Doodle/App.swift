@@ -96,7 +96,9 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// The doodle in a note that is open now; nil is the scratch page.
     private(set) var note: URL?
+    let disk = Disk()
     private var penDown: PenTarget?
+    private var pointed = 0.0  // when the Mac's pointer last went to the pen
     private var penNear = false
     private var phoneAspect: CGFloat = 0.5
     private var phoneView: CGRect?  // the part of the page the phone shows, in page coordinates
@@ -137,16 +139,16 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if link?.host == "library", let hash = link?.percentEncodedFragment { page?.call("library", hash) }
             guard link?.host == "open", let path = link?.queryItems?.first(where: { $0.name == "file" })?.value else { continue }
             let file = URL(fileURLWithPath: path).standardizedFileURL
+            disk.finish()
             guard let drawing = NoteFile.read(file) else { continue }
             show(drawing, note: file)
         }
     }
 
-    private static var scratch: URL { Files.own.appendingPathComponent("page.svg") }
-
     @objc func openScratch(_ sender: Any?) {
         let old = try? String(contentsOf: Files.own.appendingPathComponent("page.json"), encoding: .utf8)  // from before Excalidraw
-        show(NoteFile.read(Self.scratch) ?? old ?? "[]", note: nil)
+        disk.finish()
+        show(NoteFile.read(Files.scratch) ?? old ?? "[]", note: nil)
     }
 
     private func show(_ drawing: String, note new: URL?) {
@@ -158,24 +160,16 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titleVisibility = new == nil ? .hidden : .visible
         if !same {
             phoneView = nil
-            page.call("open", (new ?? Self.scratch).path, drawing)
+            page.call("open", (new ?? Files.scratch).path, drawing)
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
-    private func save(_ text: String, to file: URL) {
-        guard saves else { return }
-        do {
-            if file == Self.scratch, NoteFile.read(file) == nil {
-                try FileManager.default.createDirectory(at: Files.own, withIntermediateDirectories: true)
-                try text.write(to: file, atomically: true, encoding: .utf8)
-            } else { try NoteFile.write(text, to: file) }
-        } catch { NSAlert(error: error).beginSheetModal(for: window) }
-    }
-
     func build() {
         page = Page(remembers: saves)
+        disk.failed = { [weak self] in if let window = self?.window { NSAlert(error: $0).beginSheetModal(for: window) } }
+        disk.missing = { [weak self] in self?.page.call("again", $0.path) }
         catcher.page = page
         for view in [page, catcher, marks] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -230,7 +224,11 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func pageSaid(_ name: String, _ m: [String: Any]) {
         switch name {
         case "save":
-            if let path = m["path"] as? String, let text = m["text"] as? String { save(text, to: URL(fileURLWithPath: path)) }
+            if saves, let path = m["path"] as? String, let text = m["text"] as? String { disk.put(text, to: URL(fileURLWithPath: path)) }
+        case "parts":
+            if saves, let path = m["path"] as? String { disk.give(m, of: URL(fileURLWithPath: path)) }
+        case "lines":
+            if saves, let path = m["path"] as? String { disk.put(m, to: URL(fileURLWithPath: path)) }
         case "library":
             guard saves, let text = m["text"] as? String else { return }
             try? FileManager.default.createDirectory(at: Files.own, withIntermediateDirectories: true)
@@ -285,7 +283,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard page?.ready == true else { return .terminateNow }
         var answered = false
         let go = {
-            if !answered { sender.reply(toApplicationShouldTerminate: true) }
+            if !answered {
+                self.disk.finish()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
             answered = true
         }
         page.call("flush") { _ in go() }
@@ -303,7 +304,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Pen tablet: the tablet is this window while Doodle is in front, and the whole screen otherwise
 
     func applicationDidBecomeActive(_ notification: Notification) { holdPen() }
-    func applicationDidResignActive(_ notification: Notification) { holdPen() }
+    func applicationDidResignActive(_ notification: Notification) {
+        holdPen()
+        page?.call("flush") { [disk] _ in disk.soon() }  // a note shows what was just drawn as soon as he turns to it
+    }
     func windowDidMiniaturize(_ notification: Notification) { holdPen() }
     func windowDidDeminiaturize(_ notification: Notification) { holdPen() }
     func windowWillBeginSheet(_ notification: Notification) { pen.stop() }
@@ -336,7 +340,10 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard let report, near else { return penUp(at: nil) }
         let inWindow = page.convert(penPoint(report.at), to: nil), screen = window.convertPoint(toScreen: inWindow)
-        if NSApp.isActive { CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
+        // macOS answers a move of the pointer when its window server comes to it: of the time the app spent on the pen, three
+        // quarters was that wait. So once a frame, and when the pen touches or lifts, not at every one of its reports.
+        let now = ProcessInfo.processInfo.systemUptime, turned = report.tip != (penDown != nil)
+        if NSApp.isActive, turned || now - pointed > 0.008 { pointed = now; CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: NSScreen.screens[0].frame.maxY - screen.y)) }
         switch (penDown, report.tip) {
         case (nil, false): page.point(.hover, at: inWindow)
         case (nil, true):
