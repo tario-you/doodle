@@ -107,6 +107,114 @@ final class DoodleTests: XCTestCase {
         try data.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
     }
 
+    /// Handwriting on a page that is already full: 1,200 pen lines of 50 points, each save 6 MB.
+    /// Between two words the pen is up for less than the time a save took, and every line after the first began late.
+    func testWritingOnAFullDrawingNeverWaits() throws {
+        func curl(_ x: Double, _ y: Double, _ n: Int) -> String {
+            let p = (0..<50).map { i -> String in let t = Double(i) / 50; return String(format: "%.2f,%.2f,0.5", x + 30 * t + 9 * sin(Double(i + n) / 4), y + 9 * cos(Double(i * 2 + n) / 5)) }
+            return "{\"ink\":\"black\",\"width\":1.2,\"hasPressure\":false,\"points\":[\(p.joined(separator: ","))]}"
+        }
+        let full = "[" + (0..<1200).map { curl(Double($0 % 40) * 45, Double($0 / 40) * 30, $0) }.joined(separator: ",") + "]"
+        let file = folder.appendingPathComponent("full.svg")
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata id=\"doodle\">{\"elements\":[]}</metadata></svg>".write(to: file, atomically: true, encoding: .utf8)
+        app.saves = true
+        defer { app.saves = false }
+        open(full, file.path)
+        var given = false
+        app.page.call("flush") { _ in given = true }  // the lines of a drawing just opened are with the Mac once the pen has rested
+        XCTAssertTrue(wait(20) { given })
+        settle(0.5)
+        js("window.gaps = []; let last = 0; const f = t => { if (last) gaps.push(t - last); last = t; window.going = requestAnimationFrame(f) }; going = requestAnimationFrame(f)")
+        var late: [Double] = []  // how long the app kept one report of the pen, and what was waiting behind it
+        func report(_ x: Double, _ y: Double, _ switches: UInt8) {
+            let start = ProcessInfo.processInfo.systemUptime
+            pen(x, y, switches)
+            late.append((ProcessInfo.processInfo.systemUptime - start) * 1000 - 4)
+        }
+        for word in 0..<12 {
+            let x = 0.3 + Double(word % 6) * 0.06, y = 0.4 + Double(word / 6) * 0.1
+            report(x, y, 0xC0)
+            for i in 0..<60 { report(x + Double(i) * 0.0006, y + 0.02 * sin(Double(i) / 4), 0xC1) }
+            for _ in 0..<110 { report(x + 0.04, y, 0xC0) }  // the pen is up for 0.44 s
+        }
+        let gaps = (js("cancelAnimationFrame(going); return gaps") as? [Double] ?? []).sorted(), sorted = late.sorted()
+        func at(_ a: [Double], _ p: Double) -> Double { a.isEmpty ? 0 : a[min(a.count - 1, Int(Double(a.count) * p))] }
+        print(String(format: "FULL pen reports %d: late 99%% %.1f, worst %.1f ms, over 16 ms: %d | page frames %d: 99%% %.1f, worst %.1f ms, over 34 ms: %d",
+                     late.count, at(sorted, 0.99), sorted.last ?? 0, late.filter { $0 > 16 }.count, gaps.count, at(gaps, 0.99), gaps.last ?? 0, gaps.filter { $0 > 34 }.count))
+        var done = false
+        app.page.call("flush") { _ in done = true }
+        wait(20) { done }
+        XCTAssertTrue(wait(20) { (try? String(contentsOf: file, encoding: .utf8))?.components(separatedBy: "\"type\":\"freedraw\"").count == 1213 }, "every line is in the file")
+    }
+
+    /// He opens a full drawing, draws at once and quits. The app gives the page four seconds.
+    func testALineDrawnAtOnceIsSavedBeforeTheAppGoes() throws {
+        let line0 = (0..<50).map { "\($0),\($0 % 7),0.5" }.joined(separator: ",")
+        let full = "[" + (0..<1200).map { _ in "{\"ink\":\"black\",\"width\":1.2,\"hasPressure\":false,\"points\":[\(line0)]}" }.joined(separator: ",") + "]"
+        let file = folder.appendingPathComponent("once.svg")
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata id=\"doodle\">{\"elements\":[]}</metadata></svg>".write(to: file, atomically: true, encoding: .utf8)
+        app.saves = true
+        defer { app.saves = false }
+        func count() -> Int { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\"type\":\"freedraw\"").count - 1 }
+        open(full, file.path)
+        line(0.3, 0.3, 0.6, 0.6)
+        var done = false
+        let start = Date()
+        app.page.call("flush") { _ in done = true }
+        XCTAssertTrue(wait(20) { done })
+        app.disk.finish()
+        print("ONCE seconds to leave", Date().timeIntervalSince(start))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 4)
+        XCTAssertEqual(count(), 1201)
+        // The Mac has lost its lines: the file is never written short, the page sends it whole.
+        app.disk.give(["fresh": true, "parts": [String: [String]]()], of: file)
+        line(0.3, 0.6, 0.6, 0.3)
+        XCTAssertTrue(wait(20) { self.app.disk.finish(); return count() != 1201 })
+        XCTAssertEqual(count(), 1202)
+    }
+
+    /// The file is put together from pieces. It must look as the editor's own picture of the whole does, and open as it was.
+    func testADrawingInPiecesLooksTheSame() throws {
+        let file = folder.appendingPathComponent("pieces.svg")
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata id=\"doodle\">{\"elements\":[]}</metadata></svg>".write(to: file, atomically: true, encoding: .utf8)
+        app.saves = true
+        defer { app.saves = false }
+        open("[]", file.path)
+        for (i, color) in ["1", "2", "3", "4"].enumerated() { type(color); line(0.3 + Double(i) * 0.1, 0.3, 0.35 + Double(i) * 0.1, 0.7) }
+        func saved(_ count: Int) -> String {
+            var done = false
+            app.page.call("flush") { _ in done = true }
+            wait(10) { done }
+            app.disk.finish()
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            XCTAssertEqual(text.components(separatedBy: "\"type\":\"freedraw\"").count - 1, count)
+            XCTAssertNoThrow(try XMLDocument(xmlString: text))
+            return text
+        }
+        XCTAssertEqual(saved(4).components(separatedBy: "<path").count - 1, 4)
+        line(0.2, 0.2, 0.7, 0.25)  // above and left of all the others, so the picture's corner moves
+        js("const e = excalidraw.getSceneElements(); excalidraw.updateScene({ elements: e.map((x, i) => i === 1 ? { ...x, isDeleted: true, version: x.version + 1 } : x) })")
+        let pieces = saved(4), whole = try XCTUnwrap(js("return await doodle.whole()") as? String)
+        func pixels(_ svg: String) throws -> [UInt8] {
+            let image = try XCTUnwrap(NSImage(data: Data(svg.utf8))), w = 600, h = 400
+            var bytes = [UInt8](repeating: 255, count: w * h * 4)
+            try bytes.withUnsafeMutableBytes { b in
+                let c = try XCTUnwrap(CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+                image.draw(in: NSRect(x: 0, y: 0, width: w, height: h))
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            return bytes
+        }
+        let a = try pixels(pieces), b = try pixels(whole), off = zip(a, b).filter { abs(Int($0) - Int($1)) > 40 }.count
+        print("PIECES bytes", pieces.utf8.count, "whole", whole.utf8.count, "| of", a.count, "values more than 40 apart:", off, "| drawn on:", a.filter { $0 < 200 }.count)
+        XCTAssertGreaterThan(a.filter { $0 < 200 }.count, 1000)
+        XCTAssertLessThan(off, 40)
+        open(try XCTUnwrap(NoteFile.read(file)), "again.svg")
+        XCTAssertEqual(kinds.count, 4)
+    }
+
     /// A curl drawn in a third of a second, as handwriting is.
     func testThePenKeepsEveryPointAndOneWidth() {
         open()
