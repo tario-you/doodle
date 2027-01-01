@@ -308,7 +308,10 @@ const exportImage = () => scene(undefined, Capture.EVENTUALLY, { openDialog: { n
 window.addEventListener('keydown', e => {
   if (!api || e.isComposing || e.target.closest?.('input, textarea, select, [contenteditable=true], .cm-editor') || state().openDialog || document.querySelector('.popover, .Modal')) return
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey
+  const colours = state().openPopup === 'elementStroke'
   const act = bare && !e.shiftKey && { ...Object.fromEntries(Object.values(PENS).map((color, i) => [i + 1, () => pick(color)])),
+    // Excalidraw opens the colours on S. S again closes them, and holding it down does not flicker them.
+    s: (colours || e.repeat) && (() => e.repeat || scene(undefined, Capture.EVENTUALLY, { openPopup: null })),
     u: tidy, Escape: ui.trackpad && (() => tell('trackpad')) }[e.key]
     || bare && e.shiftKey && e.code === 'KeyT' && (() => tell('trackpad'))
     || e.metaKey && !e.shiftKey && !e.altKey && { s: exportImage, Backspace: clear, z: tidying }[e.key]

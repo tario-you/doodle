@@ -101,7 +101,7 @@ Each tool and colour shows its key on its button.
 | Key | | Key | |
 | --- | --- | --- | --- |
 | <kbd>1</kbd> to <kbd>4</kbd> | Black, red, blue, green | <kbd>U</kbd> | Handwriting to text |
-| <kbd>S</kbd> | Every colour, each with its key | <kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> | Undo, redo |
+| <kbd>S</kbd> | Open or close every colour, each with its key | <kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> | Undo, redo |
 | <kbd>B</kbd> <kbd>E</kbd> | Pen, eraser | <kbd>⌘⌫</kbd> | Clear the page |
 | <kbd>V</kbd> <kbd>H</kbd> | Select, hand | <kbd>⌘S</kbd> | Export an image |
 | <kbd>R</kbd> <kbd>D</kbd> <kbd>O</kbd> | Rectangle, diamond, ellipse | <kbd>⌘N</kbd> | Scratch page |
