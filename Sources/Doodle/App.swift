@@ -219,7 +219,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateMarks()
         }
         pen.onReport = { [weak self] in self?.penSaid($0) }
-        hasTablet = saves && UserDefaults.standard.bool(forKey: "tabletUsed")
+        hasTablet = saves && (UserDefaults.standard.bool(forKey: "tabletUsed") || pen.pluggedIn)
         pen.onTake = { [weak self] in
             guard let self else { return }
             hasTablet = true

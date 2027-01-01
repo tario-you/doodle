@@ -64,6 +64,9 @@ final class PenTablet {
         }
     }
 
+    /// Whether a tablet is there, also while Doodle is not in front and macOS has the pen.
+    var pluggedIn: Bool { (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.isEmpty == false }
+
     /// Takes the pen from macOS, now or when the tablet is plugged in.
     func start() {
         guard !wanted else { return }
