@@ -249,6 +249,28 @@ final class DoodleTests: XCTestCase {
         }
     }
 
+    /// S opens the line colours and S closes them, whatever was picked in between, and never picks blue.
+    func testSOpensAndClosesTheColours() {
+        for w in [728.0, 1400] {
+            size(w, 885)
+            open()
+            type("b"); type("2"); settle(0.3)
+            let shown = { self.js("return !!document.querySelector('.color-picker-content')") as? Bool }
+            for _ in 0..<2 {
+                type("s"); settle(0.4)
+                XCTAssertEqual(shown(), true, "\(w)")
+                type("s"); settle(0.4)
+                XCTAssertEqual(shown(), false, "\(w)")
+                XCTAssertEqual(one("s.currentItemStrokeColor") as? String, "#e03131")
+            }
+            type("s"); settle(0.4); type("d"); settle(0.2)
+            XCTAssertNotEqual(one("s.currentItemStrokeColor") as? String, "#e03131")
+            type("s"); settle(0.4)
+            XCTAssertEqual(shown(), false, "after picking a colour at \(w)")
+            XCTAssertEqual(one("s.activeTool.type") as? String, "freedraw")
+        }
+    }
+
     func testThePensButtonsDoNothing() {
         open()
         type("r")
