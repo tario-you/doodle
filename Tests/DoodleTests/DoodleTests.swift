@@ -483,6 +483,7 @@ final class DoodleTests: XCTestCase {
         let go = Date()
         tidy()
         print("NOTE straightened in seconds", Date().timeIntervalSince(go))
+        XCTAssertGreaterThan(js("return excalidraw.getSceneElements().filter(e => e.type === 'text').length") as? Int ?? 0, 0, "its words are typed")
         try picture("note-straightened")
     }
 

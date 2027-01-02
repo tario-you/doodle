@@ -265,10 +265,10 @@ function pick(color) {
 }
 
 const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
-/// The Mac reads the lines and picks between words; see Reader.swift. No answer is an empty one.
+/// The Mac reads the lines and picks between words; see Reader.swift. No answer is an empty one; a full page is given longer.
 const asked = new Map()
 const ask = (t, m) => new Promise(done => {
-  const id = `${t}${asked.size}${performance.now()}`, end = r => { clearTimeout(late); asked.delete(id); done(r ?? []) }, late = setTimeout(end, 20000)
+  const id = `${t}${asked.size}${performance.now()}`, end = r => { clearTimeout(late); asked.delete(id); done(r ?? []) }, late = setTimeout(end, 20000 + 500 * (m.lines?.length ?? 0))
   asked.set(id, end)
   tell(t, { id, ...m })
 })
