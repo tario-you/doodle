@@ -15,7 +15,7 @@ const turned = (points, angle, [cx, cy] = [0, 0]) => {
   const c = Math.cos(angle), s = Math.sin(angle)
   return points.map(([x, y]) => [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c])
 }
-function bounds(points) {
+export function bounds(points) {
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
   for (const [x, y] of points) { l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x); b = Math.max(b, y) }
   return { l, t, r, b, w: r - l, h: b - t, x: (l + r) / 2, y: (t + b) / 2 }
@@ -117,26 +117,36 @@ function lines(all) {
     else runs.push(Object.assign([letter], { from: order }))
     runs.at(-1).to = order++
   }
-  for (;;) {
-    let best = null
-    for (let i = 0; i < runs.length; i++) for (let j = i + 1; j < runs.length; j++) {
-      const [a, b] = runs[i].length >= runs[j].length ? [runs[i], runs[j]] : [runs[j], runs[i]]
-      const H = Math.max(tall(a), Math.min(tall(b), 1.5 * tall(a)))
-      const apart = Math.max(0, Math.min(...b.map(m => Math.min(...a.map(n => gap(m.box, n.box))))))
-      // Written next, further along: most likely the same line. A dot or a bar may be added later, well above or below its middle.
-      const next = runs[i].to + 1 === runs[j].from && around(runs[j]).x > around(runs[i]).r - H, far = off(a, b)
-      if (tall(b) > 2.5 * tall(a) || !next && b.length > 2 && tall(a) > 2.5 * tall(b)) continue  // an arrow beside a word
-      if (apart > (next ? 4 : 2.2) * H || far > (next ? 1 : b.length < 3 && apart < 0.8 * H ? 0.9 : 0.6) * H) continue
-      // Letters over letters are two lines, however near they are.
-      const full = l => size(l) > 0.4 * H
-      if (b.filter(full).filter(m => a.some(n => full(n) && -gap(m.box, n.box) > 0.5 * Math.min(m.box.w, n.box.w))).length > 1) continue
-      const cost = (far + apart * 0.3) / H * (next ? 0.4 : 1)
-      if (!best || cost < best.cost) best = { cost, i, j }
-    }
-    if (!best) return runs
-    runs[best.i] = Object.assign([...runs[best.i], ...runs[best.j]], { from: runs[best.i].from, to: runs[best.j].to })
-    runs.splice(best.j, 1)
+  // What joining two runs costs, the first one written first. Infinity: they are not one line.
+  const join = (p, q) => {
+    const [a, b] = p.length >= q.length ? [p, q] : [q, p], A = around(a), B = around(b), Ha = tall(a), Hb = tall(b)
+    const H = Math.max(Ha, Math.min(Hb, 1.5 * Ha))
+    // Too far above or below for any slope to reach, as most of a page is.
+    if (Math.max(A.t, B.t) - Math.min(A.b, B.b) > H + 1.4 * Math.max(...a.map(size))) return Infinity
+    // Written next, further along: most likely the same line. A dot or a bar may be added later, well above or below its middle.
+    const next = p.to + 1 === q.from && around(q).x > around(p).r - H
+    if (Hb > 2.5 * Ha || !next && b.length > 2 && Ha > 2.5 * Hb) return Infinity  // an arrow beside a word
+    const apart = Math.max(0, Math.min(...b.map(m => Math.min(...a.map(n => gap(m.box, n.box))))))
+    if (apart > (next ? 4 : 2.2) * H) return Infinity
+    const far = off(a, b)
+    if (far > (next ? 1 : b.length < 3 && apart < 0.8 * H ? 0.9 : 0.6) * H) return Infinity
+    // Letters over letters are two lines, however near they are.
+    const full = l => size(l) > 0.4 * H
+    if (b.filter(full).filter(m => a.some(n => full(n) && -gap(m.box, n.box) > 0.5 * Math.min(m.box.w, n.box.w))).length > 1) return Infinity
+    return (far + apart * 0.3) / H * (next ? 0.4 : 1)
   }
+  // The cheapest two are joined first, then only what they made is compared anew. Runs stay in the order they were written.
+  const pair = (p, q) => ({ p, q, cost: join(p, q) }), fits = pair => pair.cost < Infinity
+  let pairs = runs.flatMap((p, i) => runs.slice(i + 1).map(q => pair(p, q)).filter(fits))
+  while (pairs.length) {
+    const { p, q } = pairs.reduce((a, b) => (b.cost - a.cost || b.p.from - a.p.from || b.q.from - a.q.from) < 0 ? b : a)
+    const made = Object.assign([...p, ...q], { from: p.from, to: q.to })
+    runs[runs.indexOf(p)] = made
+    runs.splice(runs.indexOf(q), 1)
+    pairs = pairs.filter(o => ![o.p, o.q].some(r => r === p || r === q))
+    pairs.push(...runs.filter(r => r !== made).map(r => r.from < made.from ? pair(r, made) : pair(made, r)).filter(fits))
+  }
+  return runs
 }
 
 /// How far each letter of a level line sits from its baseline. Words are set as one, by the height most of their feet share.

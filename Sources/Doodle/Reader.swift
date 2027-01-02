@@ -14,60 +14,54 @@ enum Reader {
 
     /// For each line its readings, each a list of words: the text, from where to where it is, how sure, whether it is a word, and
     /// if not, the words it may be a slip of.
-    static func read(_ lines: [Line]) async -> [[[[String: Any]]]] {
-        // A few lines to a picture: one request then reads them all.
-        let sheets = stride(from: 0, to: lines.count, by: 10).map { Array($0..<min($0 + 10, lines.count)) }
-        let ways = [(48.0, 0.11), (32, 0.14), (48, 0.17), (64, 0.09), (40, 0.12)]
-        let found = await withTaskGroup(of: [(Int, [Word])].self) { group in
-            var jobs = sheets.flatMap { sheet in ways.map { (sheet, $0) } }[...]
-            func start() {
-                guard let (sheet, way) = jobs.popFirst() else { return }
-                group.addTask(priority: .userInitiated) { readings(sheet.map { ($0, lines[$0]) }, tall: way.0, pen: way.1) }
+    @MainActor static func read(_ lines: [Line]) async -> [[[[String: Any]]]] {
+        var seen: [String: Bool] = [:]
+        func isWord(_ text: String) -> Bool {
+            if let known = seen[text] { return known }
+            let parts = text.split { !$0.isLetter && !$0.isNumber && !"'’.".contains($0) }.map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
+            let right = !parts.isEmpty && (parts.count < 2 || parts[0].count > 3 || starts.contains(parts[0].lowercased())) && parts.allSatisfy { part in
+                known.contains(part.lowercased()) || ["a", "i"].contains(part.lowercased()) || part.count > 1 && part.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" }
+                    && NSSpellChecker.shared.checkSpelling(of: part.lowercased(), startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).length == 0
             }
-            for _ in 0..<3 { start() }
-            var all = [[[Word]]](repeating: [], count: lines.count)
-            for await some in group {
-                for (line, words) in some { all[line].append(words) }
-                start()
-            }
-            return all
+            seen[text] = right
+            return right
         }
-        return await MainActor.run {
-            var seen: [String: Bool] = [:]
-            func isWord(_ text: String) -> Bool {
-                if let known = seen[text] { return known }
-                let parts = text.split { !$0.isLetter && !$0.isNumber && !"'’.".contains($0) }.map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
-                let right = !parts.isEmpty && (parts.count < 2 || parts[0].count > 3 || starts.contains(parts[0].lowercased())) && parts.allSatisfy { part in
-                    known.contains(part.lowercased()) || ["a", "i"].contains(part.lowercased()) || part.count > 1 && part.allSatisfy { $0.isLetter || $0 == "'" || $0 == "’" }
-                        && NSSpellChecker.shared.checkSpelling(of: part.lowercased(), startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).length == 0
-                }
-                seen[text] = right
-                return right
-            }
-            var slips: [String: [String]] = [:]
-            func guesses(_ text: String) -> [String] {
-                if let known = slips[text] { return known }
-                let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted), checker = NSSpellChecker.shared
-                var some: [String] = []
-                if bare.count > 2, bare.allSatisfy(\.isLetter), let at = text.range(of: bare) {
-                    let word = bare.dropFirst().contains(where: \.isUppercase) ? bare.lowercased() : bare
-                    some = (checker.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: "en", inSpellDocumentWithTag: 0) ?? [])
-                        .filter { !$0.contains(" ") && abs($0.count - bare.count) < 3 }.prefix(4).map { text.replacingCharacters(in: at, with: $0) }
-                }
-                slips[text] = some
-                return some
-            }
+        var slips: [String: [String]] = [:]  // the slow part, so by word, whatever stands around it
+        func guesses(_ text: String) -> [String] {
+            let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted)
+            guard bare.count > 2, bare.allSatisfy(\.isLetter), let at = text.range(of: bare) else { return [] }
+            let word = bare.dropFirst().contains(where: \.isUppercase) ? bare.lowercased() : bare
+            let some = slips[word] ?? NSSpellChecker.shared.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: "en", inSpellDocumentWithTag: 0) ?? []
+            slips[word] = some
+            return some.filter { !$0.contains(" ") && abs($0.count - bare.count) < 3 }.prefix(4).map { text.replacingCharacters(in: at, with: $0) }
+        }
+        func told(_ line: [Word]) -> [[String: Any]] {
             // A last l written apart, as in "nove l", is read as a word of its own. Both ways are told.
-            let whole = found.map { $0.map { line in
-                line + zip(line, line.dropFirst()).compactMap { a, b in
-                    ["1", "l", "I", "|"].contains(b.text) && b.from - a.to < 2 * (a.to - a.from) / Double(max(a.text.count, 1)) + (a.to - a.from) && isWord(a.text + "l")
-                        ? Word(text: a.text + "l", from: a.from, to: b.to, sure: a.sure * 2) : nil
-                }
-            } }
-            return whole.map { $0.map { $0.map { w in
+            let whole = line + zip(line, line.dropFirst()).compactMap { a, b in
+                ["1", "l", "I", "|"].contains(b.text) && b.from - a.to < 2 * (a.to - a.from) / Double(max(a.text.count, 1)) + (a.to - a.from) && isWord(a.text + "l")
+                    ? Word(text: a.text + "l", from: a.from, to: b.to, sure: a.sure * 2) : nil
+            }
+            return whole.map { w in
                 let word = isWord(w.text)
                 return ["text": w.text, "from": w.from, "to": w.to, "sure": w.sure, "word": word, "slips": word ? [] : guesses(w.text)]
-            } } }
+            }
+        }
+        // A few lines to a picture: one request then reads them all. Words are looked up while the next pictures are read.
+        let sheets = stride(from: 0, to: lines.count, by: 10).map { Array($0..<min($0 + 10, lines.count)) }
+        let ways = [(48.0, 0.11), (32, 0.14), (48, 0.17), (64, 0.09), (40, 0.12)]
+        return await withTaskGroup(of: (Int, [(Int, [Word])]).self) { group in
+            var jobs = sheets.flatMap { sheet in ways.indices.map { (sheet, $0) } }[...]
+            func start() {
+                guard let (sheet, way) = jobs.popFirst() else { return }
+                group.addTask(priority: .userInitiated) { (way, await readings(sheet.map { ($0, lines[$0]) }, tall: ways[way].0, pen: ways[way].1)) }
+            }
+            for _ in 0..<5 { start() }
+            var all = [[[[[String: Any]]]]](repeating: .init(repeating: [], count: ways.count), count: lines.count)
+            for await (way, some) in group {
+                start()
+                for (line, words) in some { all[line][way].append(told(words)) }
+            }
+            return all.map { $0.flatMap { $0 } }
         }
     }
 
@@ -93,7 +87,7 @@ enum Reader {
 
     private struct Word { var text: String, from: Double, to: Double, sure: Double }
 
-    private static func readings(_ lines: [(Int, Line)], tall: Double, pen: Double) -> [(Int, [Word])] {
+    private static func readings(_ lines: [(Int, Line)], tall: Double, pen: Double) async -> [(Int, [Word])] {
         struct Place { var line = 0, strokes: Line = [], left = 0.0, top = 0.0, scale = 1.0, y = 0.0, height = 0.0 }
         var places: [Place] = [], y = tall, width = 0.0
         for (i, strokes) in lines {
@@ -118,17 +112,19 @@ enum Reader {
                 canvas.strokePath()
             }
         }
-        let request = VNRecognizeTextRequest()
+        // The older VNRecognizeTextRequest reads one picture at a time, however many are asked for.
+        var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["en-US"]
+        request.recognitionLanguages = [Locale.Language(identifier: "en-US")]
+        request.minimumTextHeightFraction = 0
         request.customWords = Array(known)
-        guard let image = canvas.makeImage(), (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return [] }
-        return (request.results ?? []).flatMap { result -> [(Int, [Word])] in
-            let middle = (1 - result.boundingBox.midY) * Double(canvas.height)
+        guard let image = canvas.makeImage(), let results = try? await request.perform(on: image) else { return [] }
+        return results.flatMap { result -> [(Int, [Word])] in
+            let middle = (1 - result.boundingBox.cgRect.midY) * Double(canvas.height)
             guard let p = places.min(by: { abs($0.y + $0.height / 2 - middle) < abs($1.y + $1.height / 2 - middle) }) else { return [] }
             return result.topCandidates(6).enumerated().map { rank, line in
                 (p.line, line.string.split(separator: " ").compactMap { word in
-                    guard let box = try? line.boundingBox(for: word.startIndex..<word.endIndex)?.boundingBox else { return nil }
+                    guard let box = line.boundingBox(for: word.startIndex..<word.endIndex)?.boundingBox.cgRect else { return nil }
                     func x(_ v: Double) -> Double { (v * Double(canvas.width) - tall) / p.scale + p.left }
                     return Word(text: String(word), from: x(box.minX), to: x(box.maxX), sure: Double(line.confidence) / Double(rank + 1))
                 })

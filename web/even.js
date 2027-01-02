@@ -1,5 +1,7 @@
 // All text of a page in one size, moved as little as it takes to stay clear of the drawing and of each other.
 
+import { bounds } from './straighten.js'
+
 /// The size for all of them: the one most of the text already has, or else the middle one.
 export function oneSize(sizes, had) {
   const counts = [...Map.groupBy(had, s => s)].map(([size, all]) => [size, all.length]).sort((a, b) => b[1] - a[1])
@@ -19,7 +21,7 @@ export function places(texts, size, ink) {
     blocks.push([...near.flat(), t])
     for (const b of near) blocks.splice(blocks.indexOf(b), 1)
   }
-  const done = []
+  const drawn = ink.map(points => ({ points, ...bounds(points) })), done = []
   const rough = t => ({ l: t.x + (t.width - t.wide) / 2, t: t.top, r: t.x + (t.width + t.wide) / 2, b: t.top + t.tall })
   for (const block of blocks) {
     const l = Math.min(...block.map(t => t.x)), before = Math.max(...block.map(t => t.x + t.width)) - l, after = Math.max(...block.map(t => t.x + t.wide)) - l
@@ -33,7 +35,8 @@ export function places(texts, size, ink) {
         set.push({ ...box, b: box.t + t.tall })
       }
       const hits = set.reduce((n, a) => n + others.filter(o => Math.min(o.r, a.r) > Math.max(o.l, a.l) && Math.min(o.b, a.b) > Math.max(o.t, a.t)).length
-        + ink.filter(line => line.some(([x, y]) => x > a.l - 0.2 * size && x < a.r + 0.2 * size && y > a.t + 0.15 * size && y < a.b - 0.05 * size)).length, 0)
+        + drawn.filter(line => line.l < a.r + 0.2 * size && line.r > a.l - 0.2 * size && line.t < a.b - 0.05 * size && line.b > a.t + 0.15 * size
+          && line.points.some(([x, y]) => x > a.l - 0.2 * size && x < a.r + 0.2 * size && y > a.t + 0.15 * size && y < a.b - 0.05 * size)).length, 0)
       const cost = 10 * hits + Math.abs(dy) + 0.3 * i
       if (!best || cost < best.cost) best = { cost, set }
     }
