@@ -53,19 +53,26 @@ const fromStroke = s => ink(s.points, OLD[s.ink], s.hasPressure ? s.width * 0.75
 let path = null, saved = '', seen = '', timer = 0, saving = Promise.resolve()
 const version = () => `${getSceneVersion(all())} ${paper()}`
 
-async function open(to, text) {
+const LINE = 30  // what ends this close to the lowest stroke is of its line: that stroke alone may be a dot or a dash
+/// Where he left off: the lowest drawing, a written line or a shape, has its middle in the middle of the window.
+/// Across, what shows is centred, since the page may be wider. The end of one too tall to fit still shows.
+function atTheBottom(elements, width, height) {
+  const boxes = elements.map(e => getCommonBounds([e])), end = boxes.reduce((a, b) => b[3] > a[3] ? b : a)
+  const last = boxes.filter(b => b[3] >= Math.min(end[1], end[3] - LINE)), top = Math.min(...last.map(b => b[1]))
+  const y = Math.max((top + end[3]) / 2, end[3] - height / 2)
+  const seen = boxes.filter(b => b[3] > y - height / 2)
+  return { scrollX: width / 2 - (Math.min(...seen.map(b => b[0])) + Math.max(...seen.map(b => b[2]))) / 2, scrollY: height / 2 - y }
+}
+
+async function open(to, text, width, height) {  // the window's size from the Mac: the page's own is late after a change
   const data = JSON.parse(text || '[]'), old = Array.isArray(data)
   const elements = old ? data.filter(s => s.points.length > 2).map(fromStroke) : restoreElements(data.elements, null, { repairBindings: true })
   await fontsFor(elements)
   await flush()
   path = tidying = holds = null
   if (data.files) api.addFiles(Object.values(data.files))
-  const { width, height } = state(), view = { scrollX: 0, scrollY: 0, zoom: { value: 1 } }
-  if (elements.length) {  // under the toolbar, or in the middle when it is too tall for that
-    const [x0, y0, x1, y1] = getCommonBounds(elements)
-    view.scrollX = width / 2 - (x0 + x1) / 2
-    view.scrollY = y1 - y0 < height - 192 ? 96 - y0 : height / 2 - (y0 + y1) / 2
-  }
+  const view = { scrollX: 0, scrollY: 0, zoom: { value: 1 } }
+  if (elements.length) Object.assign(view, atTheBottom(elements, width, height))
   scene(elements, Capture.NEVER, { ...view, viewBackgroundColor: data.background ?? '#ffffff', selectedElementIds: {}, selectedGroupIds: {} })
   await new Promise(r => setTimeout(r))
   api.history.clear()
