@@ -116,12 +116,12 @@ function later() {
   timer = setTimeout(() => state().cursorButton === 'down' ? later() : save(), 350)
 }
 
-// A pen line stays as it was drawn, so the Mac gets each one once, as a picture and as the scene's JSON, and keeps them (Disk.swift).
+// A pen line or a text stays as it was made, so the Mac gets each one once, as a picture and as the scene's JSON, and keeps them (Disk.swift).
 // A save costs the lines drawn since the last, not all that were ever drawn. A drawing with anything else in it is saved whole.
 const given = new Map(), mark = e => `${e.version} ${e.versionNonce}`  // given: what the Mac has, by id
 let holds = null  // the drawing it has them of
 let hurry = false  // the app is leaving, or opening another drawing
-const plain = e => e.type === 'freedraw' && !e.frameId && !e.link
+const plain = e => (e.type === 'freedraw' || e.type === 'text' && !e.containerId) && !e.frameId && !e.link
 let touched = 0  // when the pen or the mouse last did anything
 for (const t of ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'wheel']) addEventListener(t, () => { touched = performance.now() }, true)
 async function news(at, calm) {  // calm: only while the pen rests, for up to four seconds
@@ -137,7 +137,7 @@ async function news(at, calm) {  // calm: only while the pen rests, for up to fo
     const drawn = [...svg.children].filter(n => n.nodeName === 'g')
     if (drawn.length !== some.length) return null
     some.forEach((e, n) => {
-      parts[e.id] = [`<g transform="translate(${round(x - 8)} ${round(y - 8)})">${drawn[n].outerHTML}</g>`, safe(short(e))]
+      parts[e.id] = [`<g transform="translate(${round(x - 8)} ${round(y - 8)})">${xml(drawn[n])}</g>`, safe(short(e))]
     })
     tell('parts', { path: at, fresh, parts })
     some.forEach((e, n) => given.set(e.id, marks[n]))  // only once the Mac has them
@@ -146,13 +146,26 @@ async function news(at, calm) {  // calm: only while the pen rests, for up to fo
   }
   const [x0, y0, x1, y1] = getCommonBounds(elements).map(round), w = round(x1 - x0 + 16), h = round(y1 - y0 + 16), from = [round(x0 - 8), round(y0 - 8)]
   const paint = background === '#ffffff' ? '' : `<rect x="${from[0]}" y="${from[1]}" width="${w}" height="${h}" fill="${background.replace(/[<>&"]/g, '')}"/>`
+  const fonts = await fontsIn(elements.filter(e => e.type === 'text'))
   return {
     path: at, order: elements.map(e => e.id).join('\n'),
-    head: `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="${from.join(' ')} ${w} ${h}" width="${w}" height="${h}">${paint}`,
+    head: `<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="${from.join(' ')} ${w} ${h}" width="${w}" height="${h}">${fonts}${paint}`,
     middle: `${NIGHT}<metadata id="doodle">${safe({ type: 'doodle', version: 2, background, files: {} }).slice(0, -1)},"elements":[`, end: ']}</metadata>\n</svg>\n',
   }
 }
 
+/// The letters of these texts as the picture carries them, made anew only when a text has changed.
+let letterSet = { of: '', style: '' }
+async function fontsIn(texts) {
+  const of = JSON.stringify(texts.map(e => [e.fontFamily, e.text]))
+  if (of !== letterSet.of) {
+    const svg = texts.length && await exportScene({ type: 'svg', data: { elements: texts, files: {} }, config: { theme: 'light', canvasBackgroundColor: false } })
+    letterSet = { of, style: svg ? svg.querySelector('.style-fonts')?.outerHTML ?? '' : '' }
+  }
+  return letterSet.style
+}
+
+const xml = node => node.outerHTML.replaceAll('&nbsp;', '&#160;')
 const round = v => Math.round(v * 100) / 100
 const short = e => e.type === 'freedraw' ? { ...e, points: e.points.map(p => p.map(round)) } : e
 // Escaped so that no text in the drawing can end the metadata.
@@ -172,7 +185,7 @@ async function file() {
     type: 'svg', data: { elements, files, appState: { viewBackgroundColor: background } },
     config: { padding: 8, theme: 'light', canvasBackgroundColor: background === '#ffffff' ? false : background },
   })
-  return svg.outerHTML.replaceAll('&nbsp;', '&#160;').replace(/<\/svg>\s*$/, () => NIGHT + end)
+  return xml(svg).replace(/<\/svg>\s*$/, () => NIGHT + end)
 }
 
 function changed() {

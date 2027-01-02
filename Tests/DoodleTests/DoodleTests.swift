@@ -194,7 +194,8 @@ final class DoodleTests: XCTestCase {
         try "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata id=\"doodle\">{\"elements\":[]}</metadata></svg>".write(to: file, atomically: true, encoding: .utf8)
         app.saves = true
         defer { app.saves = false }
-        open("[]", file.path)
+        // A typed text among them, with what XML cannot hold as it is.
+        open(##"{"elements":[{"type":"text","id":"t","text":"b2b & <ai>\u00a0saas","originalText":"b2b & <ai>\u00a0saas","x":300,"y":300,"width":300,"height":50,"fontSize":40,"fontFamily":6,"lineHeight":1.25,"strokeColor":"#1e1e1e"}]}"##, file.path)
         for (i, color) in ["1", "2", "3", "4"].enumerated() { type(color); line(0.3 + Double(i) * 0.1, 0.3, 0.35 + Double(i) * 0.1, 0.7) }
         func saved(_ count: Int) -> String {
             var done = false
@@ -209,6 +210,7 @@ final class DoodleTests: XCTestCase {
         XCTAssertEqual(saved(4).components(separatedBy: "<path").count - 1, 4)
         line(0.2, 0.2, 0.7, 0.25)  // above and left of all the others, so the picture's corner moves
         js("const e = excalidraw.getSceneElements(); excalidraw.updateScene({ elements: e.map((x, i) => i === 1 ? { ...x, isDeleted: true, version: x.version + 1 } : x) })")
+        app.page.onMessage = { [said = app.page.onMessage] in if $0 == "save" { XCTFail("saved whole") }; said($0, $1) }
         let pieces = saved(4), whole = try XCTUnwrap(js("return await doodle.whole()") as? String)
         func pixels(_ svg: String) throws -> [UInt8] {
             let image = try XCTUnwrap(NSImage(data: Data(svg.utf8))), w = 600, h = 400
@@ -227,7 +229,7 @@ final class DoodleTests: XCTestCase {
         XCTAssertGreaterThan(a.filter { $0 < 200 }.count, 1000)
         XCTAssertLessThan(off, 40)
         open(try XCTUnwrap(NoteFile.read(file)), "again.svg")
-        XCTAssertEqual(kinds.count, 4)
+        XCTAssertEqual(kinds.count, 5)
     }
 
     /// A curl drawn in a third of a second, as handwriting is.
