@@ -15,7 +15,7 @@ const turned = (points, angle, [cx, cy] = [0, 0]) => {
   const c = Math.cos(angle), s = Math.sin(angle)
   return points.map(([x, y]) => [cx + (x - cx) * c + (y - cy) * s, cy - (x - cx) * s + (y - cy) * c])
 }
-function bounds(points) {
+export function bounds(points) {
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
   for (const [x, y] of points) { l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x); b = Math.max(b, y) }
   return { l, t, r, b, w: r - l, h: b - t, x: (l + r) / 2, y: (t + b) / 2 }
