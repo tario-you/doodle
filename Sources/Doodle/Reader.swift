@@ -6,6 +6,14 @@ import Vision
 /// times with thinner, thicker and larger pens, since a reading that holds for all of them is far more often right.
 enum Reader {
     typealias Line = [[[Double]]]  // strokes of [x, y]
+    struct Ask: Decodable { var line: String, options: [String] }
+
+    /// What the page asks for and its answer, as JSON. None of it is done on the main thread, so the pen goes on meanwhile.
+    static func answer(_ name: String, _ text: String) async -> String {
+        func asked<T: Decodable>(_: T.Type) -> [T] { (try? JSONDecoder().decode([T].self, from: Data(text.utf8))) ?? [] }
+        let answer: [Any] = name == "read" ? await read(asked(Line.self)) : await choose(asked(Ask.self)).map { $0 ?? "" }
+        return (try? JSONSerialization.data(withJSONObject: answer)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
 
     /// Short words the dictionary lacks.
     private static let known: Set<String> = ["u", "ur", "yk", "idk", "rn", "tbh", "lol", "btw", "ai", "saas", "b2b", "b2c", "i.e", "e.g", "etc", "vs", "bc"]
@@ -67,7 +75,7 @@ enum Reader {
 
     /// Which of a few readings makes sense in a line, by the Mac's own language model. It can only pick one of them, so it adds
     /// no word of its own. Without Apple Intelligence there is no answer.
-    static func choose(_ asks: [(line: String, options: [String])]) async -> [String?] {
+    static func choose(_ asks: [Ask]) async -> [String?] {
         let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
         guard case .available = model.availability else { return asks.map { _ in nil } }
         return await withTaskGroup(of: (Int, String?).self) { group in

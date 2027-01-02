@@ -117,14 +117,16 @@ function lines(all) {
     else runs.push(Object.assign([letter], { from: order }))
     runs.at(-1).to = order++
   }
+  // A run's box, its height and its largest letter, worked out once.
+  const facts = run => run.facts ??= { box: around(run), H: tall(run), most: Math.max(...run.map(size)) }
   // What joining two runs costs, the first one written first. Infinity: they are not one line.
   const join = (p, q) => {
-    const [a, b] = p.length >= q.length ? [p, q] : [q, p], A = around(a), B = around(b), Ha = tall(a), Hb = tall(b)
+    const [a, b] = p.length >= q.length ? [p, q] : [q, p], { box: A, H: Ha, most } = facts(a), { box: B, H: Hb } = facts(b)
     const H = Math.max(Ha, Math.min(Hb, 1.5 * Ha))
     // Too far above or below for any slope to reach, as most of a page is.
-    if (Math.max(A.t, B.t) - Math.min(A.b, B.b) > H + 1.4 * Math.max(...a.map(size))) return Infinity
+    if (Math.max(A.t, B.t) - Math.min(A.b, B.b) > H + 1.4 * most) return Infinity
     // Written next, further along: most likely the same line. A dot or a bar may be added later, well above or below its middle.
-    const next = p.to + 1 === q.from && around(q).x > around(p).r - H
+    const next = p.to + 1 === q.from && facts(q).box.x > facts(p).box.r - H
     if (Hb > 2.5 * Ha || !next && b.length > 2 && Ha > 2.5 * Hb) return Infinity  // an arrow beside a word
     const apart = Math.max(0, Math.min(...b.map(m => Math.min(...a.map(n => gap(m.box, n.box))))))
     if (apart > (next ? 4 : 2.2) * H) return Infinity
@@ -205,10 +207,10 @@ export function straighten(strokes) {
   const usual = 2 * drawn.filter(m => m.part).length > drawn.length ? 0 : skew(all)
   for (const l of all) turn(l, p => turned(p, usual))
 
-  const rows = [], alone = []
+  const rows = [], alone = [], usualH = tall(all)
   for (const l of all) { l.from = [l.box.x, l.box.y]; l.was = l.box; l.done = [] }
   for (const line of lines(all)) {
-    const H = median(line.map(size)), usualH = tall(all)  // small letters stand on the line as much as tall ones
+    const H = median(line.map(size))  // small letters stand on the line as much as tall ones
     // One or two tall signs on their own are an arrow or a drawing, and dots alone are nothing to set.
     if (line.length < 3 && (sum(line, l => l.marks.length) < 3 && around(line).h > 2 * usualH || H < 0.3 * usualH) || H < 2) { alone.push({ marks: line.flatMap(l => l.marks), box: around(line) }); continue }
     rows.push({ line, H })

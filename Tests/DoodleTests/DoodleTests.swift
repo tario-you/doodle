@@ -949,7 +949,7 @@ final class DoodleTests: XCTestCase {
     /// Two lines written uphill and leaning come out level and upright, in their places; one undo brings them back. They are no words.
     func testHandwritingIsStraightened() throws {
         let said = app.page.onMessage
-        app.page.onMessage = { [app] name, m in name == "read" ? app!.page.call("answer", m["id"] ?? "", [Any]()) : said(name, m) }
+        app.page.onMessage = { [app] name, m in name == "read" ? app!.page.call("answer", m["id"] ?? "", "[]") : said(name, m) }
         size(900, 1099)
         open()
         // Words of l, o and n, 24 high, turned 14 degrees up and leaning 12 back; and an arrow on its own.
