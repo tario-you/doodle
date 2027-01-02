@@ -102,8 +102,6 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let disk = Disk()
     private var penDown: PenTarget?
     private var pointed = 0.0  // when the Mac's pointer last went to the pen
-    private var penNear = false
-    private var hasTablet = false  // one has been plugged in, now or before: its marks stay, so he sees where it will draw
     private var phoneAspect: CGFloat = 0.5
     private var phoneView: CGRect?  // the part of the page the phone shows, in page coordinates
     private var finger: (at: CGPoint, FrameMarks.Finger)?  // in page coordinates
@@ -219,13 +217,6 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateMarks()
         }
         pen.onReport = { [weak self] in self?.penSaid($0) }
-        hasTablet = saves && (UserDefaults.standard.bool(forKey: "tabletUsed") || pen.pluggedIn)
-        pen.onTake = { [weak self] in
-            guard let self else { return }
-            hasTablet = true
-            if saves { UserDefaults.standard.set(true, forKey: "tabletUsed") }
-            updateMarks()
-        }
         if saves { pen.silenceKeys() }
         server.onChange = { [weak self] in self?.phoneChanged() }
         server.onMessage = { [weak self] in self?.phoneSaid($0) }
@@ -312,7 +303,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         trackpad.start(holding: window)
     }
 
-    // MARK: Pen tablet: the tablet is this window while Doodle is in front, and the whole screen otherwise
+    // MARK: Pen tablet: while Doodle is in front the pen moves the pointer as a mouse does, from where it is, wherever it lands
 
     func applicationDidBecomeActive(_ notification: Notification) { holdPen() }
     func applicationDidResignActive(_ notification: Notification) {
@@ -344,27 +335,29 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private enum PenTarget { case page, control(NSWindow) }
 
-    /// The part of the page the tablet covers, in the page's view: the largest area of the tablet's shape that fits, in the
-    /// middle. So all of the tablet draws and circles stay round.
-    var penArea: CGRect {
-        let b = page.bounds, w = min(b.width, b.height * pen.aspect), h = w / pen.aspect
-        return CGRect(x: b.midX - w / 2, y: b.midY - h / 2, width: w, height: h)
+    /// All of the tablet across is the page across, or less in a low window, so writing keeps its size and circles stay round.
+    var penReach: CGSize {
+        let w = min(page.bounds.width, page.bounds.height * pen.aspect)
+        return CGSize(width: w, height: w / pen.aspect)
     }
+    var pointer: () -> CGPoint = { NSEvent.mouseLocation }  // on the screen
+    private var penAt: (tablet: CGPoint, page: CGPoint)?  // since the pen came near; lifted away, it can land anywhere and go on from the pointer
 
-    /// Where a spot on the tablet lands in the page's view. The last point stays inside, where clicks still count.
-    func penPoint(_ at: CGPoint) -> CGPoint {
-        let a = penArea
-        return CGPoint(x: min(a.minX + at.x * a.width, a.maxX - 1), y: min(a.minY + at.y * a.height, a.maxY - 1))
+    /// Where the pen is now, in the page's view. It stops at the page's edges and comes back from them at once.
+    private func move(to tablet: CGPoint) -> CGPoint {
+        let from = penAt ?? (tablet, page.convert(window.convertPoint(fromScreen: pointer()), from: nil)), b = page.bounds, reach = penReach
+        let p = CGPoint(x: max(b.minX, min(from.page.x + (tablet.x - from.tablet.x) * reach.width, b.maxX - 1)),
+                        y: max(b.minY, min(from.page.y + (tablet.y - from.tablet.y) * reach.height, b.maxY - 1)))
+        penAt = (tablet, p)
+        return p
     }
 
     func penSaid(_ report: PenTablet.Report?) {
-        let near = report != nil && !trackpad.active
-        if near != penNear {
-            penNear = near
-            updateMarks()
+        guard let report, !trackpad.active else {
+            penAt = nil
+            return penUp(at: nil)
         }
-        guard let report, near else { return penUp(at: nil) }
-        let inWindow = page.convert(penPoint(report.at), to: nil), screen = window.convertPoint(toScreen: inWindow)
+        let inWindow = page.convert(move(to: report.at), to: nil), screen = window.convertPoint(toScreen: inWindow)
         // macOS answers a move of the pointer when its window server comes to it: of the time the app spent on the pen, three
         // quarters was that wait. So once a frame, and when the pen touches or lifts, not at every one of its reports.
         let now = ProcessInfo.processInfo.systemUptime, turned = report.tip != (penDown != nil)
@@ -422,10 +415,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         marks.showFinger(at: finger.map { onMarks(page.place.inView(CGRect(origin: $0.at, size: .zero))).origin }, finger?.1 ?? .aiming)
         if trackpad.active {
             marks.show(onMarks(area(aspect: trackpad.aspect)))
-        } else if !penNear, server.connected, let v = phoneView {
+        } else if server.connected, let v = phoneView {
             marks.show(onMarks(page.place.inView(v)), movable: true)
-        } else if penNear || hasTablet {
-            marks.show(onMarks(penArea).insetBy(dx: 6, dy: 6))
         } else {
             marks.show(nil)
         }

@@ -2,8 +2,8 @@ import AppKit
 import IOKit.hid
 import IOKit.hidsystem
 
-/// A Huion pen tablet, read directly while Doodle is in front, so the tablet covers Doodle's window and not the whole screen.
-/// Without Huion's driver macOS offers no such setting. Taking the pen needs no permission; letting go gives it back to macOS.
+/// A Huion pen tablet, read directly while Doodle is in front, so the pen moves the pointer as a mouse does and not across the whole screen.
+/// Without a driver macOS offers no such setting. Taking the pen needs no permission; letting go gives it back to macOS.
 final class PenTablet {
     /// One report: where the pen is on the tablet (0...1, origin top left) and what it is doing.
     struct Report: Equatable {
@@ -22,7 +22,6 @@ final class PenTablet {
     }
 
     var onReport: (Report?) -> Void = { _ in }
-    var onTake: () -> Void = {}
     private(set) var aspect: CGFloat = 1.6
     private var extent = CGSize(width: 32_000, height: 20_000)
     private var wanted = false
@@ -64,9 +63,6 @@ final class PenTablet {
         }
     }
 
-    /// Whether a tablet is there, also while Doodle is not in front and macOS has the pen.
-    var pluggedIn: Bool { (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.isEmpty == false }
-
     /// Takes the pen from macOS, now or when the tablet is plugged in.
     func start() {
         guard !wanted else { return }
@@ -101,7 +97,6 @@ final class PenTablet {
             pen.onReport(Report(UnsafeBufferPointer(start: bytes, count: count), max: pen.extent))
         }, Unmanaged.passUnretained(self).toOpaque())
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
-        onTake()
     }
 
     private func letGo() {
