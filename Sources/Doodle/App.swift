@@ -162,7 +162,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titleVisibility = new == nil ? .hidden : .visible
         if !same {
             phoneView = nil
-            page.call("open", (new ?? Files.scratch).path, drawing)
+            root.layoutSubtreeIfNeeded()
+            page.call("open", (new ?? Files.scratch).path, drawing, page.bounds.width, page.bounds.height)
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
