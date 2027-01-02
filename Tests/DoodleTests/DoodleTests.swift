@@ -262,10 +262,11 @@ final class DoodleTests: XCTestCase {
             open()
             XCTAssertEqual(app.penReach.width / 160, app.penReach.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
             let b = app.page.bounds
-            for (i, at) in [CGPoint(x: 200, y: 200), CGPoint(x: b.maxX - 200, y: 250), CGPoint(x: 250, y: b.maxY - 200)].enumerated() {
+            for (i, at) in [CGPoint(x: 300, y: 250), CGPoint(x: b.maxX - 200, y: 250), CGPoint(x: 250, y: b.maxY - 200)].enumerated() {
                 lift()
                 away = false
                 app.pointer = { [app] in app!.window.convertPoint(toScreen: app!.page.convert(at, to: nil)) }
+                XCTAssertEqual(js("return document.elementFromPoint(\(at.x), \(at.y)).tagName") as? String, "CANVAS", "\(at) is under a panel in \(w) by \(h)")
                 line(0.9, 0.9, 0.95, 0.9)
                 XCTAssertEqual(kinds.count, i + 1)
                 let s = one("[(e.x + s.scrollX) * s.zoom.value, (e.y + s.scrollY) * s.zoom.value, e.width * s.zoom.value]") as? [Double] ?? [0, 0, 0]
