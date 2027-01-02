@@ -26,18 +26,14 @@ enum Reader {
             seen[text] = right
             return right
         }
-        var slips: [String: [String]] = [:]
+        var slips: [String: [String]] = [:]  // the slow part, so by word, whatever stands around it
         func guesses(_ text: String) -> [String] {
-            if let known = slips[text] { return known }
-            let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted), checker = NSSpellChecker.shared
-            var some: [String] = []
-            if bare.count > 2, bare.allSatisfy(\.isLetter), let at = text.range(of: bare) {
-                let word = bare.dropFirst().contains(where: \.isUppercase) ? bare.lowercased() : bare
-                some = (checker.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: "en", inSpellDocumentWithTag: 0) ?? [])
-                    .filter { !$0.contains(" ") && abs($0.count - bare.count) < 3 }.prefix(4).map { text.replacingCharacters(in: at, with: $0) }
-            }
-            slips[text] = some
-            return some
+            let bare = text.trimmingCharacters(in: CharacterSet.letters.inverted)
+            guard bare.count > 2, bare.allSatisfy(\.isLetter), let at = text.range(of: bare) else { return [] }
+            let word = bare.dropFirst().contains(where: \.isUppercase) ? bare.lowercased() : bare
+            let some = slips[word] ?? NSSpellChecker.shared.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: "en", inSpellDocumentWithTag: 0) ?? []
+            slips[word] = some
+            return some.filter { !$0.contains(" ") && abs($0.count - bare.count) < 3 }.prefix(4).map { text.replacingCharacters(in: at, with: $0) }
         }
         func told(_ line: [Word]) -> [[String: Any]] {
             // A last l written apart, as in "nove l", is read as a word of its own. Both ways are told.
