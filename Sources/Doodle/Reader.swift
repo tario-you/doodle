@@ -55,7 +55,7 @@ enum Reader {
                 guard let (sheet, way) = jobs.popFirst() else { return }
                 group.addTask(priority: .userInitiated) { (way, await readings(sheet.map { ($0, lines[$0]) }, tall: ways[way].0, pen: ways[way].1)) }
             }
-            for _ in 0..<3 { start() }
+            for _ in 0..<5 { start() }
             var all = [[[[[String: Any]]]]](repeating: .init(repeating: [], count: ways.count), count: lines.count)
             for await (way, some) in group {
                 start()
