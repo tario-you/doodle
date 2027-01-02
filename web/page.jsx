@@ -267,10 +267,10 @@ function pick(color) {
 const press = (key, code, more) => document.dispatchEvent(new KeyboardEvent('keydown', { key, code, metaKey: true, bubbles: true, cancelable: true, ...more }))
 /// The Mac reads the lines and picks between words; see Reader.swift. No answer is an empty one; a full page is given longer.
 const asked = new Map()
-const ask = (t, m) => new Promise(done => {
-  const id = `${t}${asked.size}${performance.now()}`, end = r => { clearTimeout(late); asked.delete(id); done(r ?? []) }, late = setTimeout(end, 20000 + 500 * (m.lines ?? m.asks).length)
+const ask = (t, list) => new Promise(done => {
+  const id = `${t}${asked.size}${performance.now()}`, end = r => { clearTimeout(late); asked.delete(id); done(r ?? []) }, late = setTimeout(end, 20000 + 500 * list.length)
   asked.set(id, end)
-  tell(t, { id, ...m })
+  tell(t, { id, text: JSON.stringify(list) })  // as text, since the Mac unpacks anything else where it also takes the pen
 })
 let font = null, tidying = null  // tidying: puts the ink back as it was, while it is being read
 
@@ -307,12 +307,12 @@ async function tidy() {
   const placed = new Map(strokes.map(s => [s.id, { id: s.id, points: moved.get(s.id) ?? s.points, color: was.get(s.id).strokeColor }]))
   const lines = moved.lines.filter(l => !l.characters).map(l => ({ ...l, strokes: l.ids.map(id => placed.get(id)) }))
   const inLine = new Set(moved.lines.flatMap(l => l.ids)), alone = [...placed.values()].filter(s => !inLine.has(s.id))
-  const readings = lines.length ? await ask('read', { lines: lines.map(l => l.strokes.map(s => s.points)) }) : []
+  const readings = lines.length ? await ask('read', lines.map(l => l.strokes.map(s => s.points))) : []
   // A small sketch of short strokes looks like a line of characters, but a page of characters has many, and a formula reads as one: a sketch keeps its shape.
   const signs = moved.lines.filter(l => l.characters), few = signs.length > 0 && signs.reduce((n, l) => n + l.ids.length, 0) < 24
-  const read = few ? await ask('read', { lines: signs.map(l => l.ids.map(id => placed.get(id).points)) }) : []
+  const read = few ? await ask('read', signs.map(l => l.ids.map(id => placed.get(id).points))) : []
   const sketch = new Set(few ? signs.filter((_, i) => !read[i]?.some(line => /\p{L}{3}|\p{L} ?\(/u.test(line.map(w => w.text).join(' ')))).flatMap(l => l.ids) : [])
-  const texts = await type(lines, readings, alone, font ??= letters(pen), asks => ask('choose', { asks }))
+  const texts = await type(lines, readings, alone, font ??= letters(pen), asks => ask('choose', asks))
   await fontsFor([...texts, ...all()].filter(t => t.text).map(t => ({ type: 'text', text: t.text, fontFamily: FONT_FAMILY.Nunito })))  // its widths are measured next
   if (tidying !== mine || path !== at) return
   tidying = null
@@ -543,7 +543,7 @@ function Page() {
 window.doodle = {
   get busy() { return !!tidying },
   open, flush, status, zoom: zoomBy, undo, redo, clear, exportImage, heard, tidy,
-  answer: (id, r) => { asked.get(id)?.(r) },
+  answer: (id, r) => { asked.get(id)?.(JSON.parse(r)) },
   whole: file,
   again: at => { saving = saving.catch(() => {}).then(async () => { holds = null; if (path === at) tell('save', { path: at, text: await file() }) }) },
   scene: v => { phone.version = v; sendScene() },

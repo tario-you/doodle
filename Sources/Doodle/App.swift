@@ -236,12 +236,8 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard saves, let text = m["text"] as? String else { return }
             try? FileManager.default.createDirectory(at: Files.own, withIntermediateDirectories: true)
             try? text.write(to: Files.own.appendingPathComponent("library.json"), atomically: true, encoding: .utf8)
-        case "read":
-            let lines = m["lines"] as? [Reader.Line] ?? []
-            Task { @MainActor in page.call("answer", m["id"] ?? "", await Reader.read(lines)) }
-        case "choose":
-            let asks = (m["asks"] as? [[String: Any]] ?? []).map { ($0["line"] as? String ?? "", $0["options"] as? [String] ?? []) }
-            Task { @MainActor in page.call("answer", m["id"] ?? "", await Reader.choose(asks).map { $0 ?? "" }) }
+        case "read", "choose":
+            Task { @MainActor in page.call("answer", m["id"] ?? "", await Reader.answer(name, m["text"] as? String ?? "")) }
         case "view": updateMarks()
         case "trackpad": toggleTrackpad()
         case "code":
