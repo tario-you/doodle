@@ -758,6 +758,42 @@ final class DoodleTests: XCTestCase {
         XCTAssertLessThan(js("return Math.max(...excalidraw.getSceneElements().map(e => e.width))") as? Double ?? 9999, app.penArea.width * 0.12)
     }
 
+    /// A key as the Mac's keyboard sends it, through the window.
+    private func key(_ k: String, _ code: UInt16) {
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            app.window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: app.window.windowNumber, context: nil, characters: k, charactersIgnoringModifiers: k, isARepeat: false, keyCode: code)!)
+        }
+        settle(0.1)
+    }
+
+    func testProbe() {
+        let look = "[s.activeTool.type, 'new', !!s.newElement, 'sel', !!s.selectionElement, s.cursorButton, document.activeElement?.className ?? '', document.hasFocus(), all.length, s.openDialog, s.openPopup].join(' ')"
+        func say(_ what: String) { print("PROBE", what, one(look) as Any, "first", app.window.firstResponder === app.page, "key", app.window.isKeyWindow, "active", NSApp.isActive) }
+        func keys(_ what: String) { key("e", 14); say(what + " e"); key("b", 11); say(what + " b") }
+        open()
+        say("start"); keys("start")
+        line(0.2, 0.3, 0.3, 0.3); keys("drawn")
+        // the click that brings Doodle to the front: macOS has the pen down, then Doodle takes it, and the lift never comes
+        func native(_ type: NSEvent.EventType, _ at: CGPoint) {
+            app.window.sendEvent(NSEvent.mouseEvent(with: type, location: app.page.convert(app.penPoint(at), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: app.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        mouseButtons = 1
+        native(.leftMouseDown, CGPoint(x: 0.5, y: 0.5)); settle(); say("click")
+        pen(0.5, 0.5); pen(0.52, 0.5); pen(0.52, 0.5, 0xC0, 0); settle(); keys("click, pen lifts, button held")
+        line(0.6, 0.6, 0.7, 0.6); keys("stroke, button held")
+        mouseButtons = 0
+        line(0.6, 0.7, 0.7, 0.7); keys("stroke, button free")
+        mouseButtons = 1
+        native(.leftMouseDown, CGPoint(x: 0.5, y: 0.5)); settle(); say("click lifted in between")
+        pen(0.5, 0.5, 0xC0, 0); settle(); keys("click, pen already up")
+        line(0.6, 0.8, 0.7, 0.8); keys("then a stroke")
+        mouseButtons = 0
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: app.window); settle(); keys("window resigned")
+        line(0.3, 0.8, 0.4, 0.8); keys("resigned, then a stroke")
+    }
+
     /// Control turns a press into a right click, so the keys held on the Mac's keyboard while the tests run stay out of them.
     func testHeldKeysReachThePage() {
         open()
