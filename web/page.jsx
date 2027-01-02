@@ -300,8 +300,8 @@ async function tidy() {
   }), Capture.EVENTUALLY)
   const at = path, was = new Map(before.map(e => [e.id, e])), now = new Map(all().map(e => [e.id, e]))
   // What was changed or erased meanwhile stays that way.
-  const same = id => now.get(id) === all().find(e => e.id === id)
-  const back = () => scene(all().map(e => moved.has(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e), Capture.NEVER)
+  const unchanged = () => { const live = new Map(all().map(e => [e.id, e])); return id => now.get(id) === live.get(id) }
+  const back = (same = unchanged()) => scene(all().map(e => moved.has(e.id) && same(e.id) ? newElementWith(e, was.get(e.id)) : e), Capture.NEVER)
   const mine = tidying = () => { tidying = null; back() }
 
   const placed = new Map(strokes.map(s => [s.id, { id: s.id, points: moved.get(s.id) ?? s.points, color: was.get(s.id).strokeColor }]))
@@ -316,7 +316,7 @@ async function tidy() {
   await fontsFor([...texts, ...all()].filter(t => t.text).map(t => ({ type: 'text', text: t.text, fontFamily: FONT_FAMILY.Nunito })))  // its widths are measured next
   if (tidying !== mine || path !== at) return
   tidying = null
-  const gone = new Set(), made = []
+  const gone = new Set(), made = [], same = unchanged()
   for (const t of texts) if (t.ids.every(same)) {
     t.ids.forEach(id => gone.add(id))
     made.push(typed(t, now.get(t.ids[0])))

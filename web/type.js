@@ -82,7 +82,12 @@ const lower = w => w.text.toLowerCase()
 /// strokes it stands for. A line without a word in it, such as a formula, is left out.
 /// Where two real words are close, `choose` may say which makes sense: from [{ line, options }] to [option or null].
 export async function type(page, readings, alone, font, choose = async () => []) {
-  const all = page.map((line, i) => candidates(line, readings[i] ?? [], font)), lines = all.filter(Boolean)
+  const all = []
+  for (const [i, line] of page.entries()) {
+    all.push(candidates(line, readings[i] ?? [], font))
+    if (i % 4 === 3) await new Promise(r => setTimeout(r))  // the pen goes on meanwhile
+  }
+  const lines = all.filter(Boolean)
   const few = page.filter((line, i) => !all[i] && line.strokes.length < 4).flatMap(line => line.strokes)  // quotes on their own, for one
   // A word that was read well in one place is likely in another, as slop is after non-slop.
   const seen = new Set()  // its parts
