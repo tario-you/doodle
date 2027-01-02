@@ -14,7 +14,7 @@ enum Reader {
 
     /// For each line its readings, each a list of words: the text, from where to where it is, how sure, whether it is a word, and
     /// if not, the words it may be a slip of.
-    @MainActor static func read(_ lines: [Line]) async -> [[[[String: Any]]]] {
+    static func read(_ lines: [Line]) async -> [[[[String: Any]]]] {
         var seen: [String: Bool] = [:]
         func isWord(_ text: String) -> Bool {
             if let known = seen[text] { return known }
