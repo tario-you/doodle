@@ -80,7 +80,7 @@ final class DoodleTests: XCTestCase {
 
     private func open(_ drawing: String = "[]", _ path: String = "x.svg") {
         var opened = false
-        app.page.call("open", path, drawing) { _ in opened = true }
+        app.page.call("open", path, drawing, app.page.bounds.width, app.page.bounds.height) { _ in opened = true }
         XCTAssertTrue(wait(10) { opened })
         settle()
     }
@@ -809,6 +809,23 @@ final class DoodleTests: XCTestCase {
         mouseButtons = 0
         settle(0.2)
         XCTAssertEqual(taken, 1)
+    }
+
+    /// A drawing opens at its end: the last line of it, here words over a dash, is in the middle both ways, whatever is above.
+    func testADrawingOpensAtItsEnd() throws {
+        func stroke(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> String { "{\"ink\":\"black\",\"width\":1.2,\"hasPressure\":false,\"points\":[\(x),\(y),0.5,\(x + w),\(y + h),0.5]}" }
+        let above = (0..<40).map { stroke(Double($0 % 2) * 1500 - 300, Double($0) * 100, 60, 20) }
+        for (w, h) in [(1120.0, 760.0), (900, 1099), (1500, 600)] {
+            size(w, h)  // and at once, as at launch
+            for (name, end, middle) in [("line", [stroke(100, 6000, 40, 20), stroke(300, 6002, 40, 18), stroke(100, 6024, 10, 0)], [220.0, 6012]),
+                                        ("shape", [stroke(700, 6000, 200, 300)], [800, 6150]), ("tall", [stroke(0, 6000, 200, 4000)], [100, 0])] {
+                open("[" + (above + end).joined(separator: ",") + "]", name + "\(w).svg")
+                let at = one("[s.width / 2 - s.scrollX, s.height / 2 - s.scrollY, s.zoom.value, s.height]") as? [Double] ?? [0, 0, 0, 0]
+                XCTAssertEqual(at[0], middle[0], accuracy: 1, name)
+                XCTAssertEqual(at[1], name == "tall" ? 10_000 - at[3] / 2 : middle[1], accuracy: 1, name)
+                XCTAssertEqual(at[2], 1)
+            }
+        }
     }
 
     /// Control turns a press into a right click, so the keys held on the Mac's keyboard while the tests run stay out of them.
