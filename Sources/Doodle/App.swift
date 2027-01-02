@@ -324,9 +324,23 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillBeginSheet(_ notification: Notification) { pen.stop() }
     func windowDidEndSheet(_ notification: Notification) { holdPen() }
 
+    /// A pen press that brought Doodle to the front is macOS's until it lifts. Taken halfway, its lift would never come, and the
+    /// page, still waiting for it, would take no keys.
     private func holdPen() {
-        NSApp.isActive && saves && window != nil && !window.isMiniaturized && window.attachedSheet == nil ? pen.start() : pen.stop()
+        guard NSApp.isActive, saves, window != nil, !window.isMiniaturized, window.attachedSheet == nil else { return pen.stop() }
+        takePen()
     }
+
+    func takePen() {
+        later?.invalidate()
+        later = nil
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { return startPen() }
+        later = Timer(timeInterval: 0.02, repeats: false) { [weak self] _ in self?.retakePen() }
+        RunLoop.main.add(later!, forMode: .common)
+    }
+    private var later: Timer?
+    lazy var retakePen: () -> Void = { [weak self] in self?.holdPen() }  // he may have left meanwhile
+    lazy var startPen: () -> Void = { [weak self] in self?.pen.start() }
 
     private enum PenTarget { case page, control(NSWindow) }
 
@@ -362,6 +376,7 @@ final class Doodle: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let over = NSApp.window(withWindowNumber: NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)) ?? window!
             penDown = over == window ? .page : .control(over)
             if over == window {
+                if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }  // as a click would: the pen goes past the window, and keys go to the key one
                 page.point(.hover, at: inWindow)
                 page.point(.down, at: inWindow)
             } else { click(.leftMouseDown, in: over, at: screen) }

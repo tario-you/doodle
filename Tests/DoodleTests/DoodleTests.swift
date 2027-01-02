@@ -5,6 +5,11 @@ import XCTest
 
 nonisolated(unsafe) private var mouseButtons = 0
 
+private final class AskedWindow: NSWindow {
+    nonisolated(unsafe) static var asked = 0
+    override func makeKeyAndOrderFront(_ sender: Any?) { Self.asked += 1 }
+}
+
 /// The real page in a window nobody sees, driven as the tablet, trackpad, phone and keyboard drive it.
 final class DoodleTests: XCTestCase {
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
@@ -756,6 +761,43 @@ final class DoodleTests: XCTestCase {
         line(0.6, 0.8, 0.7, 0.8)
         XCTAssertEqual(kinds, ["freedraw", "freedraw", "freedraw"])
         XCTAssertLessThan(js("return Math.max(...excalidraw.getSceneElements().map(e => e.width))") as? Double ?? 9999, app.penArea.width * 0.12)
+    }
+
+    /// A key as the Mac's keyboard sends it, through the window.
+    private func key(_ k: String, _ code: UInt16) {
+        for kind in [NSEvent.EventType.keyDown, .keyUp] {
+            app.window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: app.window.windowNumber, context: nil, characters: k, charactersIgnoringModifiers: k, isARepeat: false, keyCode: code)!)
+        }
+        settle(0.1)
+    }
+
+    /// Keys go to the key window, so a stroke must make Doodle's the one, as a click does. A hidden app's window never is, so this counts the asking.
+    func testAStrokeBringsTheKeys() {
+        open()
+        object_setClass(app.window, AskedWindow.self)
+        AskedWindow.asked = 0
+        line(0.2, 0.3, 0.3, 0.3)
+        XCTAssertEqual(AskedWindow.asked, 1)
+        key("e", 14)
+        XCTAssertEqual(one("s.activeTool.type") as? String, "eraser")
+        key("b", 11)
+        XCTAssertEqual(one("s.activeTool.type") as? String, "freedraw")
+    }
+
+    /// The pen press that brings Doodle to the front lifts before Doodle takes the tablet. Taken halfway, the page would wait for the lift and take no keys.
+    func testThePressThatOpensDoodleEnds() {
+        open()
+        var taken = 0
+        app.startPen = { taken += 1 }
+        app.retakePen = { [app] in app!.takePen() }
+        mouseButtons = 1
+        app.takePen()
+        settle(0.2)
+        XCTAssertEqual(taken, 0)
+        mouseButtons = 0
+        settle(0.2)
+        XCTAssertEqual(taken, 1)
     }
 
     /// Control turns a press into a right click, so the keys held on the Mac's keyboard while the tests run stay out of them.
