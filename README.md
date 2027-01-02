@@ -48,7 +48,7 @@ Press <kbd>U</kbd>. Each written line becomes text where it was, in its own colo
 
 | With | How it works |
 | --- | --- |
-| **Pen tablet** | A Huion tablet covers just the Doodle window while Doodle is in front, and the whole screen again when it is not. Corner marks always show the part it covers. It needs no driver. Made for the H640P. |
+| **Pen tablet** | While Doodle is in front, the pen of a Huion tablet works like a mouse: put it down anywhere and it goes on from the pointer. Lift it off the tablet to move your hand. It needs no driver. Made for the H640P. |
 | **Trackpad** <kbd>⇧T</kbd> | The whole trackpad becomes the page and one finger is the pointer, for any tool. Two fingers scroll and zoom. <kbd>Esc</kbd> gives the pointer back. |
 | **Phone** | Press the phone button and scan the code. It opens in the phone's browser, so there is nothing to install. |
 | **Mouse** | Every tool works with it, and <kbd>⌃</kbd> with the wheel zooms. |
@@ -59,7 +59,7 @@ Pen lines are one width however hard you press. The properties panel can turn pr
 <summary>More on the tablet and its buttons</summary>
 <br>
 
-In a tall window the tablet covers the middle, as wide as the window; the tools above it take a key, the mouse or the trackpad.
+Behind other windows the pen is macOS's again, or its driver's. To have it work like a mouse there too, pick Relative Mode in OpenTabletDriver.
 
 The buttons on the pen do nothing in Doodle. The ones on the tablet type nothing in any app, from the time Doodle sees the tablet until it is unplugged. Karabiner-Elements takes keyboards before macOS does, so with it running, turn the tablet's keys off there.
 

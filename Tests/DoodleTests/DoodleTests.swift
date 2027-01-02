@@ -88,8 +88,18 @@ final class DoodleTests: XCTestCase {
     private var kinds: [String] { js("return excalidraw.getSceneElements().map(e => e.type)") as? [String] ?? [] }
     private func one(_ expression: String) -> Any? { js("const all = excalidraw.getSceneElements(), e = all[all.length - 1], s = excalidraw.getAppState(); return \(expression)") }
 
+    private var away = true  // the pen is off the tablet, so the next report starts from the pointer
+    private func lift() { app.pen.onReport(nil); away = true }
+    /// Where the tests put the pointer before the pen lands, so a spot on the tablet is the same one in the middle of the page.
+    private func spot(_ x: Double, _ y: Double) -> CGPoint {
+        let b = app.page.bounds, a = app.penReach
+        return CGPoint(x: min(b.midX + (x - 0.5) * a.width, b.maxX - 1), y: min(b.midY + (y - 0.5) * a.height, b.maxY - 1))
+    }
+
     /// Reports as the Huion H640P sends them: 32,000 by 20,000 across 160 by 100 mm.
     private func pen(_ x: Double, _ y: Double, _ switches: UInt8 = 0xC1, _ pressure: Int = 4000) {
+        if away { let p = spot(x, y); app.pointer = { [app] in app!.window.convertPoint(toScreen: app!.page.convert(p, to: nil)) } }
+        away = false
         let words: [UInt8] = [Int(x * 32_000), Int(y * 20_000), pressure].flatMap { (v: Int) -> [UInt8] in [UInt8(v & 255), UInt8(v >> 8)] }
         let b: [UInt8] = [10, switches] + words + [0, 0]
         app.pen.onReport(b.withUnsafeBufferPointer { PenTablet.Report($0, max: CGSize(width: 32_000, height: 20_000)) })
@@ -235,7 +245,7 @@ final class DoodleTests: XCTestCase {
         let worst = one("Math.max(...e.points.slice(1).map((p, i) => Math.hypot(p[0] - e.points[i][0], p[1] - e.points[i][1])))") as? Double ?? 99
         XCTAssertLessThan(worst, 5, "no straight cuts across the curl")
         for i in [0, 30, 60] {  // each where the tablet was touched
-            let v = app.penPoint(CGPoint(x: curl[i].0, y: curl[i].1))
+            let v = spot(curl[i].0, curl[i].1)
             let near = one("Math.min(...e.points.map(p => Math.hypot(p[0] + e.x - \(v.x), p[1] + e.y - \(v.y))))") as? Double ?? 99
             XCTAssertLessThan(near, 0.6)
         }
@@ -245,34 +255,34 @@ final class DoodleTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(one("e.points.length") as? Int ?? 0, 60)
     }
 
-    func testAllOfTheTabletDrawsInAnyWindow() {
+    /// The same place on the tablet, three times: each line starts at the pointer, in any window, at one scale both ways.
+    func testThePenGoesOnFromThePointer() {
         for (w, h) in [(1120.0, 760.0), (600, 1131), (1500, 600)] {
             size(w, h)
             open()
-            let b = app.page.bounds, a = app.penArea
-            XCTAssertTrue(b.contains(a))
-            XCTAssertTrue(abs(a.width - b.width) < 0.01 || abs(a.height - b.height) < 0.01)  // as big as fits
-            XCTAssertEqual(a.midX, b.midX, accuracy: 0.01)
-            XCTAssertEqual(a.midY, b.midY, accuracy: 0.01)  // in the middle both ways
-            XCTAssertEqual(a.width / 160, a.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
-            for i in 0..<8 { line(Double(i) / 8, 0.8, Double(i) / 8 + 0.06, 0.9, steps: 6) }
-            XCTAssertEqual(kinds.count, 8, "\(w) wide")
+            XCTAssertEqual(app.penReach.width / 160, app.penReach.height / 100, accuracy: 0.01)  // 10 mm is as long across as down
+            let b = app.page.bounds
+            for (i, at) in [CGPoint(x: 200, y: 200), CGPoint(x: b.maxX - 200, y: 250), CGPoint(x: 250, y: b.maxY - 200)].enumerated() {
+                lift()
+                away = false
+                app.pointer = { [app] in app!.window.convertPoint(toScreen: app!.page.convert(at, to: nil)) }
+                line(0.9, 0.9, 0.95, 0.9)
+                XCTAssertEqual(kinds.count, i + 1)
+                let s = one("[(e.x + s.scrollX) * s.zoom.value, (e.y + s.scrollY) * s.zoom.value, e.width * s.zoom.value]") as? [Double] ?? [0, 0, 0]
+                XCTAssertEqual(s[0], at.x, accuracy: 2); XCTAssertEqual(s[1], at.y, accuracy: 2)
+                XCTAssertEqual(s[2], app.penReach.width * 0.05, accuracy: 2)
+            }
         }
     }
 
-    func testTheTabletsMarksStayWithoutThePen() throws {
-        let marks = try XCTUnwrap(app.marks.layer?.sublayers?.first as? CAShapeLayer)
-        XCTAssertEqual(marks.opacity, 0)  // no tablet, no marks
-        app.pen.onTake()
-        for (w, h) in [(1120.0, 760.0), (600, 1131)] {
-            size(w, h)
-            let area = app.marks.convert(app.penArea, from: app.page).insetBy(dx: 6, dy: 6), box = marks.path?.boundingBoxOfPath ?? .zero
-            XCTAssertEqual(marks.opacity, 1)
-            for (a, b) in [(box.minX, area.minX), (box.minY, area.minY), (box.maxX, area.maxX), (box.maxY, area.maxY)] { XCTAssertEqual(a, b, accuracy: 0.01) }
-        }
-        pen(0.5, 0.5, 0xC0, 0)
-        app.pen.onReport(nil)  // the pen leaves, or Doodle is no longer in front
-        XCTAssertEqual(marks.opacity, 1)
+    func testThePenTurnsBackFromAnEdgeAtOnce() {
+        open()
+        lift()
+        app.pointer = { [app] in app!.window.convertPoint(toScreen: app!.page.convert(CGPoint(x: 60, y: 400), to: nil)) }
+        away = false
+        pen(0.9, 0.5, 0xC0, 0); pen(0.5, 0.5, 0xC0, 0)  // far past the left edge
+        line(0.6, 0.5, 0.65, 0.5)
+        XCTAssertEqual(one("(e.x + s.scrollX) * s.zoom.value") as? Double ?? 0, app.penReach.width * 0.1, accuracy: 3)
     }
 
     func testEveryToolDrawsWithThePen() throws {
@@ -301,7 +311,7 @@ final class DoodleTests: XCTestCase {
         open()
         func tap(_ selector: String) {
             let c = js("const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]") as? [Double] ?? [0, 0]
-            let a = app.penArea, x = (c[0] - a.minX) / a.width, y = (c[1] - a.minY) / a.height
+            let b = app.page.bounds, a = app.penReach, x = 0.5 + (c[0] - b.midX) / a.width, y = 0.5 + (c[1] - b.midY) / a.height
             XCTAssertTrue((0...1).contains(x) && (0...1).contains(y), "\(selector) is out of the pen's reach")
             pen(x, y, 0xC0, 0); pen(x, y); pen(x, y); pen(x, y, 0xC0, 0)
             settle()
@@ -760,7 +770,7 @@ final class DoodleTests: XCTestCase {
         mouseButtons = 0
         line(0.6, 0.8, 0.7, 0.8)
         XCTAssertEqual(kinds, ["freedraw", "freedraw", "freedraw"])
-        XCTAssertLessThan(js("return Math.max(...excalidraw.getSceneElements().map(e => e.width))") as? Double ?? 9999, app.penArea.width * 0.12)
+        XCTAssertLessThan(js("return Math.max(...excalidraw.getSceneElements().map(e => e.width))") as? Double ?? 9999, app.penReach.width * 0.12)
     }
 
     /// A key as the Mac's keyboard sends it, through the window.
