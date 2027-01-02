@@ -73,7 +73,8 @@ const tall = line => { const s = line.map(size).sort((a, b) => a - b); return s[
 function skew(all) {
   const angles = []
   for (const a of all) {
-    const near = all.filter(b => b !== a && b.box.x > a.box.x && size(b) < 3 * size(a) && size(a) < 3 * size(b))
+    const s = size(a), { x, y } = a.box  // a letter further off than 12 of this one's size is never near
+    const near = all.filter(b => b.box.x > x && b.box.x < x + 12 * s && Math.abs(b.box.y - y) < 12 * s && size(b) < 3 * s && s < 3 * size(b))
       .map(b => [Math.hypot(b.box.x - a.box.x, b.box.y - a.box.y) / Math.max(size(a), size(b)), b])
       .filter(([d]) => d > 0.5 && d < 4).sort((p, q) => p[0] - q[0]).slice(0, 4)
     for (const [d, b] of near) angles.push([Math.atan2(b.box.y - a.box.y, b.box.x - a.box.x), Math.min(d, 3)])
